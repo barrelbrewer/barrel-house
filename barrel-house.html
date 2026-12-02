@@ -35,6 +35,7 @@ const sb = window.supabase.createClient(
 const QAL={1:'Dump — Unsaleable',2:'Very Poor',3:'Below Average',4:'Fair',5:'Average',6:'Good',7:'Very Good',8:'Perfect — Premium'};
 const QAC={1:'#ef4444',2:'#f97316',3:'#f97316',4:'#eab308',5:'#eab308',6:'#84cc16',7:'#22c55e',8:'#10b981'};
 const STATUSES=[
+  {s:'received',label:'Awaiting Fill',color:'#38bdf8',icon:'◌'},
   {s:'active',label:'Active',color:'#22c55e',icon:'●'},
   {s:'flagged',label:'Flagged',color:'#f97316',icon:'⚠'},
   {s:'dump',label:'Mark for Dump',color:'#ef4444',icon:'✕'},
@@ -59,11 +60,91 @@ const calcLateFill=(dateReceived,dateFilled,thresh=14)=>{
 
 const fmt=d=>d?new Date(d+'T12:00:00').toLocaleDateString():'—';
 const scBadge=s=>({
+  received:['#38bdf8','Awaiting Fill'],
   active:['#22c55e','Active'],
   flagged:['#f97316','Flagged'],
   dump:['#ef4444','Dump'],
   emptied:['#8b5cf6','Emptied'],
 }[s]||['#6b7280',s]);
+
+
+/* ===== Code 128 (Code Set B) encoder + label PDF writer ===== */
+const C128 = ["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213","221312","231212","112232","122132","122231","113222","123122","123221","223211","221132","221231","213212","223112","312131","311222","321122","321221","312212","322112","322211","212123","212321","232121","111323","131123","131321","112313","132113","132311","211313","231113","231311","112133","112331","132131","113123","113321","133121","313121","211331","231131","213113","213311","213131","311123","311321","331121","312113","312311","332111","314111","221411","431111","111224","111422","121124","121421","141122","141221","112214","112412","122114","122411","142112","142211","241211","221114","413111","241112","134111","111242","121142","121241","114212","124112","124211","411212","421112","421211","212141","214121","412121","111143","111341","131141","114113","114311","411113","411311","113141","114131","311141","411131","211412","211214","211232","2331112"];
+function code128Widths(text){
+  const codes=[104];
+  for(const ch of text){const v=ch.charCodeAt(0)-32;if(v<0||v>94)throw new Error('Unsupported character in barcode: '+ch);codes.push(v);}
+  let sum=codes[0];for(let i=1;i<codes.length;i++)sum+=codes[i]*i;
+  codes.push(sum%103);codes.push(106);
+  return codes.map(c=>C128[c]).join('').split('').map(Number);
+}
+const LBL = {pageW:612,pageH:792,cols:2,rows:5,w:288,h:144,left:18,top:36};
+function pdfEsc(s){return String(s).replace(/[\\()]/g,'\\$&').replace(/[^\x20-\x7e]/g,'?');}
+function buildLabelPDF(items, opt){
+  opt=opt||{};
+  const dx=(opt.dx||0)*72, dy=(opt.dy||0)*72; // inches -> pt (dx right, dy down)
+  const per=LBL.cols*LBL.rows;
+  const pages=[];
+  for(let i=0;i<items.length;i+=per)pages.push(items.slice(i,i+per));
+  if(!pages.length)pages.push([]);
+  const f=n=>(Math.round(n*100)/100).toString();
+  const streams=pages.map(pg=>{
+    let s='';
+    if(opt.test){
+      s+='0.5 w 0 G\n';
+      for(let r=0;r<LBL.rows;r++)for(let c=0;c<LBL.cols;c++){
+        const x=LBL.left+c*LBL.w+dx, y=LBL.pageH-(LBL.top+r*LBL.h)-LBL.h-dy;
+        s+=f(x)+' '+f(y)+' '+f(LBL.w)+' '+f(LBL.h)+' re S\n';
+        s+='BT /F1 9 Tf '+f(x+8)+' '+f(y+LBL.h-16)+' Td (Label '+(r*LBL.cols+c+1)+' - top-left corner) Tj ET\n';
+        s+=f(x+LBL.w/2-10)+' '+f(y+LBL.h/2)+' m '+f(x+LBL.w/2+10)+' '+f(y+LBL.h/2)+' l S\n';
+        s+=f(x+LBL.w/2)+' '+f(y+LBL.h/2-10)+' m '+f(x+LBL.w/2)+' '+f(y+LBL.h/2+10)+' l S\n';
+      }
+      s+='BT /F2 12 Tf 40 14 Td (ALIGNMENT TEST - print at 100%/Actual size on plain paper, then hold over a label sheet to a light) Tj ET\n';
+      return s;
+    }
+    pg.forEach((it,k)=>{
+      const c=k%LBL.cols, r=Math.floor(k/LBL.cols);
+      const x0=LBL.left+c*LBL.w+dx, yTop=LBL.pageH-(LBL.top+r*LBL.h)-dy; // top edge of label
+      const widths=code128Widths(it.barcode);
+      const modules=widths.reduce((a,b)=>a+b,0);
+      const quiet=10;
+      let mw=(LBL.w-40)/(modules+2*quiet); mw=Math.min(mw,1.6);
+      const bw=modules*mw, bx=x0+(LBL.w-bw)/2, bTop=yTop-34, bh=64;
+      s+='0 g\n';
+      let x=bx;
+      widths.forEach((w,i)=>{ if(i%2===0)s+=f(x)+' '+f(bTop-bh)+' '+f(w*mw)+' '+f(bh)+' re f\n'; x+=w*mw; });
+      // text
+      const txt=pdfEsc(it.barcode);
+      const fs=26, tw=txt.length*fs*0.6; // Courier-Bold advance 0.6em
+      s+='BT /F3 '+fs+' Tf '+f(x0+(LBL.w-tw)/2)+' '+f(bTop-bh-30)+' Td ('+txt+') Tj ET\n';
+      s+='BT /F2 10 Tf '+f(x0+14)+' '+f(yTop-20)+' Td ('+pdfEsc(it.top||'')+') Tj ET\n';
+      s+='BT /F1 8 Tf '+f(x0+14)+' '+f(yTop-LBL.h+12)+' Td ('+pdfEsc(it.bottom||'')+') Tj ET\n';
+    });
+    return s;
+  });
+  // assemble PDF
+  const objs=[]; // strings
+  const add=s=>{objs.push(s);return objs.length;};
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('PAGES');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>');
+  const kids=[];
+  streams.forEach(st=>{
+    const cid=add('<< /Length '+st.length+' >>\nstream\n'+st+'endstream');
+    const pid=add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+LBL.pageW+' '+LBL.pageH+'] /Contents '+cid+' 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> >>');
+    kids.push(pid+' 0 R');
+  });
+  objs[1]='<< /Type /Pages /Kids ['+kids.join(' ')+'] /Count '+kids.length+' >>';
+  let out='%PDF-1.4\n'; const offs=[];
+  objs.forEach((o,i)=>{offs.push(out.length);out+=(i+1)+' 0 obj\n'+o+'\nendobj\n';});
+  const xr=out.length;
+  out+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n';
+  offs.forEach(o=>{out+=String(o).padStart(10,'0')+' 00000 n \n';});
+  out+='trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R >>\nstartxref\n'+xr+'\n%%EOF';
+  const bytes=new Uint8Array(out.length);for(let i=0;i<out.length;i++)bytes[i]=out.charCodeAt(i)&255;
+  return new Blob([bytes],{type:'application/pdf'});
+}
 
 // ── Login ─────────────────────────────────────────────────────
 function LoginScreen(){
@@ -191,7 +272,7 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
       qa_rating:f.qa_rating||null,
       pi_late_fill:lateFill.isLate,
       pi_late_fill_days:lateFill.days,
-      status:f.status,
+      status:(f.status==='received'&&f.date_filled)?'active':f.status,
       notes:f.notes||null,
     };
     let barrelId=f.id;
@@ -370,7 +451,7 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
 }
 
 // ── Batch Scanner ─────────────────────────────────────────────
-function BatchPage({user,brands,types,dists,sections,threshold,onDone,showToast}){
+function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,showToast}){
   const [mode,setMode]=useState('add');
   const [phase,setPhase]=useState('scan');
   const [scanned,setScanned]=useState([]);
@@ -390,17 +471,18 @@ function BatchPage({user,brands,types,dists,sections,threshold,onDone,showToast}
     if(e.key!=='Enter'||!cur.trim())return;
     const code=cur.trim();setCur('');
     if(scanned.some(s=>s.barcode===code)){setScanned(p=>[...p,{barcode:code,st:'dup',ts:new Date().toLocaleTimeString()}]);return;}
-    const{data}=await sb.from('barrels').select('id').eq('barcode',code).maybeSingle();
-    const st=data?(mode==='add'?'exists':'found'):'ok';
+    const{data}=await sb.from('barrels').select('id,status').eq('barcode',code).maybeSingle();
+    const awaiting=!!(data&&data.status==='received');
+    const st=data?(mode==='add'?(awaiting?'ok':'exists'):'found'):'ok';
     if(mode==='qa'&&!data)setScanned(p=>[...p,{barcode:code,st:'notfound',ts:new Date().toLocaleTimeString()}]);
-    else setScanned(p=>[...p,{barcode:code,st,id:data?.id,ts:new Date().toLocaleTimeString()}]);
+    else setScanned(p=>[...p,{barcode:code,st,id:data?.id,awaiting,ts:new Date().toLocaleTimeString()}]);
   },[cur,scanned,mode]);
   const okItems=scanned.filter(s=>s.st==='ok'||(mode==='qa'&&s.st==='found'));
   const lateFill=calcLateFill(shared.date_received,shared.date_filled,threshold);
   const commit=async()=>{
     setBusy(true);
     if(mode==='add'){
-      const rows=okItems.map(s=>({
+      const rows=okItems.filter(s=>!s.id).map(s=>({
         barcode:s.barcode,brand_id:shared.brand_id||null,
         tanker_code:shared.tanker_code||null,brew_id:shared.brew_id||null,
         section_id:shared.section_id||null,row_number:shared.row_number||null,
@@ -416,8 +498,25 @@ function BatchPage({user,brands,types,dists,sections,threshold,onDone,showToast}
         status:shared.qa_rating<=1?'dump':shared.leaky?'flagged':'active',
         created_by:user.id
       }));
-      const{data:inserted,error}=await sb.from('barrels').insert(rows).select('id,barcode');
-      if(!error&&shared.qa_rating&&inserted){
+      let inserted=[];
+      if(rows.length){
+        const r=await sb.from('barrels').insert(rows).select('id,barcode');
+        if(r.error)showToast('Error: '+r.error.message,'#ef4444');
+        inserted=r.data||[];
+      }
+      // pre-labeled barrels waiting to be filled: update, keep their received date
+      const existing=okItems.filter(s=>s.id);
+      for(const s of existing){
+        const keep=['brand_id','tanker_code','brew_id','section_id','row_number','stack','level','barrel_type_id','distillery_id','distillery_date_filled','date_received','date_filled'];
+        const upd={wet:shared.wet,leaky:shared.leaky,qa_rating:shared.qa_rating,status:shared.qa_rating<=1?'dump':shared.leaky?'flagged':'active'};
+        keep.forEach(k=>{if(shared[k])upd[k]=shared[k];});
+        const cur=barrels.find(b=>b.id===s.id)||{};
+        const lf=calcLateFill(upd.date_received||cur.date_received,upd.date_filled||cur.date_filled,threshold);
+        upd.pi_late_fill=lf.isLate;upd.pi_late_fill_days=lf.days;
+        await sb.from('barrels').update(upd).eq('id',s.id);
+        inserted.push({id:s.id,barcode:s.barcode});
+      }
+      if(shared.qa_rating&&inserted.length){
         await sb.from('qa_history').insert(inserted.map(b=>({barrel_id:b.id,rating:shared.qa_rating,note:shared.qa_note||null,evaluated_by:user.id})));
       }
     } else {
@@ -561,6 +660,265 @@ function BatchPage({user,brands,types,dists,sections,threshold,onDone,showToast}
 }
 
 // ── Settings ──────────────────────────────────────────────────
+// ── Print Labels (admin) ──────────────────────────────────────
+function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
+  const today=new Date().toISOString().split('T')[0];
+  const [distId,setDistId]=useState('');
+  const [qty,setQty]=useState(10);
+  const [skip,setSkip]=useState(0);
+  const [startStr,setStartStr]=useState('');
+  const [padStr,setPadStr]=useState('');
+  const [brandId,setBrandId]=useState('');
+  const [typeId,setTypeId]=useState('');
+  const [recv,setRecv]=useState(today);
+  const [busy,setBusy]=useState(false);
+  const [last,setLast]=useState(null);
+  const [reprint,setReprint]=useState('');
+  const [off,setOff]=useState(()=>{try{return JSON.parse(localStorage.getItem('bh_label_offset'))||{dx:0,dy:0};}catch(e){return{dx:0,dy:0};}});
+  const saveOff=(k,v)=>{const n={...off,[k]:v};setOff(n);try{localStorage.setItem('bh_label_offset',JSON.stringify(n));}catch(e){}};
+  const offN={dx:parseFloat(off.dx)||0,dy:parseFloat(off.dy)||0};
+
+  // suggest next number + padding from existing barcodes like 104523WT
+  let maxNum=0;const lens={};const have=new Set();
+  barrels.forEach(b=>{const bc=(b.barcode||'').toUpperCase();have.add(bc);const m=bc.match(/^(\d+)[A-Z]+$/);if(m){const n=parseInt(m[1],10);if(n>maxNum)maxNum=n;lens[m[1].length]=(lens[m[1].length]||0)+1;}});
+  let padAuto=6,best=0;Object.keys(lens).forEach(k=>{if(lens[k]>best){best=lens[k];padAuto=parseInt(k,10);}});
+  const start=startStr!==''?parseInt(startStr,10):maxNum+1;
+  const pad=padStr!==''?parseInt(padStr,10):padAuto;
+  const d=dists.find(x=>x.id===distId);
+  const code=((d&&d.code)||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const n=Math.max(0,Math.min(2000,parseInt(qty,10)||0));
+  const items=[];
+  if(code&&!isNaN(start)&&!isNaN(pad)){for(let i=0;i<n;i++)items.push(String(start+i).padStart(pad,'0')+code);}
+  const clashes=items.filter(x=>have.has(x));
+  const ready=d&&code&&n>0&&clashes.length===0;
+  const sheets=Math.ceil((items.length+(parseInt(skip,10)||0))/10);
+  const skipN=Math.max(0,Math.min(9,parseInt(skip,10)||0));
+  const dl=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();};
+  const mkItems=(codes,nameFor)=>[...Array(skipN).fill(null),...codes.map(c=>({barcode:c,top:nameFor(c),bottom:'Barrel House'}))];
+
+  const generate=async()=>{
+    if(!ready||busy)return;
+    setBusy(true);
+    const rows=items.map(bc=>({barcode:bc,distillery_id:distId,date_received:recv||today,status:'received',brand_id:brandId||null,barrel_type_id:typeId||null,wet:true,leaky:false,qa_rating:null,created_by:user.id}));
+    for(let i=0;i<rows.length;i+=200){
+      const{error}=await sb.from('barrels').insert(rows.slice(i,i+200));
+      if(error){showToast('Stopped: '+error.message,'#ef4444');setBusy(false);onDone();return;}
+    }
+    const blob=buildLabelPDF(mkItems(items,()=>d.name),offN);
+    dl(blob,'labels_'+items[0]+'_to_'+items[items.length-1]+'.pdf');
+    setLast({blob,name:'labels_'+items[0]+'_to_'+items[items.length-1]+'.pdf',first:items[0],lastCode:items[items.length-1],count:items.length});
+    setStartStr('');setBusy(false);onDone();
+    showToast('✓ '+items.length+' barrels added as Awaiting Fill');
+  };
+  const doReprint=()=>{
+    const codes=reprint.split(/[\s,;]+/).filter(Boolean).map(s=>s.toUpperCase());
+    if(!codes.length){showToast('Enter at least one barcode','#ef4444');return;}
+    const byCode={};barrels.forEach(b=>{byCode[(b.barcode||'').toUpperCase()]=b;});
+    dl(buildLabelPDF(mkItems(codes,c=>byCode[c]?.distilleries?.name||''),offN),'labels_reprint.pdf');
+  };
+  const fg=(l,ch,h)=><div style={{marginBottom:14}}><label style={lS}>{l}</label>{ch}{h&&<div style={{fontSize:11,color:'#4a3f35',marginTop:4}}>{h}</div>}</div>;
+  return(
+    <div style={{maxWidth:760}}>
+      <div style={{marginBottom:24}}><div style={{fontSize:12,color:'#c4821f',textTransform:'uppercase',letterSpacing:'.12em',marginBottom:4}}>Admin</div><h1 style={{fontFamily:"'Playfair Display',serif",fontSize:28,color:'#f0e6d3'}}>Print Barrel Labels</h1>
+        <div style={{fontSize:13,color:'#8b7355',marginTop:6}}>Uline S-16644 (4" × 2", 10 per sheet) — laser printers only. In the print window choose <b>Actual size / 100%</b>, not "Fit to page".</div></div>
+      <div className="card" style={{marginBottom:18}}>
+        <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>New barrels</div>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'0 16px'}}>
+          {fg('Distillery',<select style={sS} value={distId} onChange={e=>setDistId(e.target.value)}><option value="">Select…</option>{dists.map(x=><option key={x.id} value={x.id}>{x.name}{x.code?' ('+x.code+')':' — no code set'}</option>)}</select>)}
+          {fg('How many labels',<input style={iS} type="number" min="1" max="2000" value={qty} onChange={e=>setQty(e.target.value)}/>)}
+          {fg('Starting number',<input style={iS} type="number" value={startStr} onChange={e=>setStartStr(e.target.value)} placeholder={String(maxNum+1)}/>,'Blank = next after the highest existing number ('+maxNum+')')}
+          {fg('Digits (zero-padded)',<input style={iS} type="number" min="1" max="12" value={padStr} onChange={e=>setPadStr(e.target.value)} placeholder={String(padAuto)}/>,'Blank = match existing barcodes ('+padAuto+')')}
+          {fg('Date received',<input style={iS} type="date" value={recv} onChange={e=>setRecv(e.target.value)}/>)}
+          {fg('Skip first N positions on sheet',<input style={iS} type="number" min="0" max="9" value={skip} onChange={e=>setSkip(e.target.value)}/>,'For a partly used sheet')}
+          {fg('Brand (optional)',<select style={sS} value={brandId} onChange={e=>setBrandId(e.target.value)}><option value="">—</option>{brands.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>)}
+          {fg('Barrel type (optional)',<select style={sS} value={typeId} onChange={e=>setTypeId(e.target.value)}><option value="">—</option>{types.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>)}
+        </div>
+        {d&&!code&&<div style={{color:'#f97316',fontSize:13,marginBottom:10}}>This distillery has no code yet. Add one in Settings → Distilleries (e.g. WT, BT).</div>}
+        {clashes.length>0&&<div style={{color:'#ef4444',fontSize:13,marginBottom:10}}>{clashes.length} of these barcodes already exist (e.g. {clashes[0]}). Change the starting number.</div>}
+        {items.length>0&&<div style={{background:'rgba(255,255,255,.04)',borderRadius:8,padding:'10px 14px',marginBottom:14,fontSize:13,color:'#a09080'}}>
+          <span style={{fontFamily:'monospace',color:'#f0e6d3'}}>{items[0]}</span>{items.length>1&&<> → <span style={{fontFamily:'monospace',color:'#f0e6d3'}}>{items[items.length-1]}</span></>} · {items.length} labels · {sheets} sheet{sheets===1?'':'s'}
+        </div>}
+        <button onClick={generate} disabled={!ready||busy} style={{...bP,opacity:(!ready||busy)?.5:1}}>{busy?'Working…':'Add to system & download PDF'}</button>
+        <div style={{fontSize:11,color:'#4a3f35',marginTop:8}}>These barrels are added right away with status “Awaiting Fill” and the received date above.</div>
+        {last&&<div style={{marginTop:14,fontSize:13,color:'#22c55e'}}>✓ {last.count} labels ({last.first} → {last.lastCode}) created. <button onClick={()=>dl(last.blob,last.name)} style={{...bG,padding:'4px 12px',fontSize:12,marginLeft:8}}>Download again</button></div>}
+      </div>
+      <div className="card" style={{marginBottom:18}}>
+        <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>Printer alignment</div>
+        <div style={{fontSize:13,color:'#a09080',marginBottom:12}}>Print the test page on plain paper, hold it over a label sheet against a light, and nudge if the boxes don't line up with the labels.</div>
+        <div style={{display:'flex',gap:12,alignItems:'flex-end',flexWrap:'wrap'}}>
+          <div style={{width:130}}><label style={lS}>Shift right (in)</label><input style={iS} type="number" step="0.01" value={off.dx} onChange={e=>saveOff('dx',e.target.value)}/></div>
+          <div style={{width:130}}><label style={lS}>Shift down (in)</label><input style={iS} type="number" step="0.01" value={off.dy} onChange={e=>saveOff('dy',e.target.value)}/></div>
+          <button onClick={()=>dl(buildLabelPDF([],{...offN,test:true}),'label_alignment_test.pdf')} style={bG}>Download test page</button>
+        </div>
+        <div style={{fontSize:11,color:'#4a3f35',marginTop:8}}>Saved on this computer/browser only.</div>
+      </div>
+      <div className="card">
+        <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>Reprint existing labels</div>
+        <textarea style={{...iS,minHeight:70,fontFamily:'monospace'}} value={reprint} onChange={e=>setReprint(e.target.value)} placeholder="Type or scan barcodes, separated by spaces or new lines"/>
+        <button onClick={doReprint} style={{...bG,marginTop:10}}>Download PDF (no changes to the system)</button>
+      </div>
+    </div>
+  );
+}
+
+// ── Batch Edit ────────────────────────────────────────────────
+function BulkEditModal({ids,barrels,user,brands,types,dists,sections,threshold,onClose,onDone,showToast}){
+  const blank={status:'',brand_id:'',barrel_type_id:'',distillery_id:'',tanker_code:'',brew_id:'',section_id:'',row_number:'',stack:'',level:'',wet:'',leaky:'',date_received:'',date_filled:'',qa_rating:'',qa_note:''};
+  const [f,setF]=useState(blank);
+  const [confirm,setConfirm]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [err,setErr]=useState('');
+  const set=(k,v)=>{setF(p=>({...p,[k]:v}));setConfirm(false);};
+  const idSet=new Set(ids);
+  const targets=barrels.filter(b=>idSet.has(b.id));
+  const today=new Date().toISOString().split('T')[0];
+  const build=()=>{
+    const u={};
+    ['brand_id','barrel_type_id','distillery_id','tanker_code','brew_id','section_id','row_number','stack','level','date_received','date_filled'].forEach(k=>{if(f[k]!=='')u[k]=f[k];});
+    if(f.wet!=='')u.wet=f.wet==='yes';
+    if(f.leaky!=='')u.leaky=f.leaky==='yes';
+    if(f.qa_rating!=='')u.qa_rating=parseInt(f.qa_rating,10);
+    if(f.status)u.status=f.status;
+    else if(u.qa_rating!==undefined&&u.qa_rating<=1)u.status='dump';
+    return u;
+  };
+  const u=build();
+  const changes=Object.keys(u).length;
+  const apply=async()=>{
+    if(!changes){setErr('Choose at least one thing to change.');return;}
+    if(!confirm){setConfirm(true);return;}
+    setBusy(true);setErr('');
+    const datesTouched=('date_received' in u)||('date_filled' in u);
+    const perRow=datesTouched||u.status==='emptied'||(u.status&&u.status!=='emptied');
+    let failed=0;
+    if(!perRow){
+      for(let i=0;i<targets.length;i+=100){
+        const{error}=await sb.from('barrels').update(u).in('id',targets.slice(i,i+100).map(b=>b.id));
+        if(error){failed+=Math.min(100,targets.length-i);setErr(error.message);}
+      }
+    } else {
+      const rowUpdate=b=>{
+        const x={...u};
+        if(datesTouched){
+          const lf=calcLateFill(u.date_received||b.date_received,u.date_filled||b.date_filled,threshold);
+          x.pi_late_fill=lf.isLate;x.pi_late_fill_days=lf.days;
+          if(!u.status&&u.date_filled&&b.status==='received')x.status='active';
+        }
+        if(x.status==='emptied')x.date_emptied=b.date_emptied||today;
+        else if(x.status)x.date_emptied=null;
+        return x;
+      };
+      for(let i=0;i<targets.length;i+=15){
+        const res=await Promise.all(targets.slice(i,i+15).map(b=>sb.from('barrels').update(rowUpdate(b)).eq('id',b.id)));
+        res.forEach(r=>{if(r.error){failed++;setErr(r.error.message);}});
+      }
+    }
+    if(u.qa_rating!==undefined){
+      for(let i=0;i<targets.length;i+=200){
+        await sb.from('qa_history').insert(targets.slice(i,i+200).map(b=>({barrel_id:b.id,rating:u.qa_rating,note:f.qa_note||null,evaluated_by:user.id})));
+      }
+    }
+    setBusy(false);
+    if(failed){showToast(failed+' barrels failed to update','#ef4444');onDone();return;}
+    showToast('✓ Updated '+targets.length+' barrels');onDone();onClose();
+  };
+  const sel=(label,k,opts)=><div style={{marginBottom:12}}><label style={lS}>{label}</label><select style={sS} value={f[k]} onChange={e=>set(k,e.target.value)}><option value="">— leave unchanged —</option>{opts.map(o=><option key={o.v} value={o.v}>{o.l}</option>)}</select></div>;
+  const txt=(label,k,type)=><div style={{marginBottom:12}}><label style={lS}>{label}</label><input style={iS} type={type||'text'} value={f[k]} onChange={e=>set(k,e.target.value)} placeholder="leave unchanged"/></div>;
+  const yn=[{v:'yes',l:'Yes'},{v:'no',l:'No'}];
+  return(
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,.75)',zIndex:100,display:'flex',alignItems:'center',justifyContent:'center',padding:20}} onClick={onClose}>
+      <div style={{background:'#1a1209',border:'1px solid rgba(255,255,255,.12)',borderRadius:16,width:'100%',maxWidth:720,maxHeight:'92vh',overflowY:'auto',padding:28}} onClick={e=>e.stopPropagation()}>
+        <div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}><h2 style={{fontFamily:"'Playfair Display',serif",fontSize:22,color:'#f0e6d3'}}>Edit {targets.length} barrels</h2><button onClick={onClose} style={{background:'none',border:'none',color:'#8b7355',fontSize:22,cursor:'pointer'}}>×</button></div>
+        <div style={{fontSize:13,color:'#8b7355',marginBottom:18}}>Only the fields you fill in are changed. Everything else stays as it is on each barrel.</div>
+        {sel('Status (extract / dump / etc.)','status',STATUSES.map(s=>({v:s.s,l:s.label})))}
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'0 16px'}}>
+          {sel('Brand','brand_id',brands.map(x=>({v:x.id,l:x.name})))}
+          {sel('Barrel type','barrel_type_id',types.map(x=>({v:x.id,l:x.name})))}
+          {sel('Distillery','distillery_id',dists.map(x=>({v:x.id,l:x.name})))}
+          {txt('Tanker code','tanker_code')}
+          {txt('Brew ID','brew_id')}
+          {sel('Section','section_id',sections.map(x=>({v:x.id,l:x.name})))}
+          {txt('Row','row_number')}
+          {txt('Stack','stack')}
+          {txt('Level','level')}
+          {sel('Wet','wet',yn)}
+          {sel('Leaky','leaky',yn)}
+          {txt('Date received','date_received','date')}
+          {txt('Date filled','date_filled','date')}
+          {sel('QA rating','qa_rating',[1,2,3,4,5,6,7,8].map(n=>({v:String(n),l:n+' — '+QAL[n]})))}
+          {f.qa_rating!==''&&txt('QA note (optional)','qa_note')}
+        </div>
+        {err&&<div style={{color:'#ef4444',fontSize:13,marginBottom:10}}>{err}</div>}
+        <div style={{display:'flex',gap:10,marginTop:8}}>
+          <button onClick={apply} disabled={busy} style={{...bP,background:confirm?'#ef4444':'#c4821f',color:confirm?'#fff':'#1a0f05',opacity:busy?.6:1}}>{busy?'Updating…':confirm?'Confirm — apply to '+targets.length+' barrels':'Apply changes'}</button>
+          <button onClick={onClose} style={bG}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BatchEditPage({barrels,onEdit,showToast}){
+  const [text,setText]=useState('');
+  const [paste,setPaste]=useState('');
+  const [list,setList]=useState([]);
+  const ref=useRef(null);
+  useEffect(()=>{if(ref.current)ref.current.focus();},[]);
+  const add=(raw)=>{
+    const tokens=raw.split(/[\s,;]+/).filter(Boolean);
+    if(!tokens.length)return;
+    const map={};barrels.forEach(b=>{map[(b.barcode||'').toUpperCase()]=b;});
+    setList(prev=>{
+      const seen=new Set(prev.map(x=>x.code.toUpperCase()));const out=[...prev];
+      tokens.forEach(t=>{const k=t.toUpperCase();if(seen.has(k))return;seen.add(k);const b=map[k];out.unshift({code:t,id:b?b.id:null,b});});
+      return out;
+    });
+  };
+  const found=list.filter(x=>x.id);
+  const missing=list.length-found.length;
+  return(
+    <div style={{maxWidth:760}}>
+      <div style={{marginBottom:24}}><div style={{fontSize:12,color:'#c4821f',textTransform:'uppercase',letterSpacing:'.12em',marginBottom:4}}>Operations</div><h1 style={{fontFamily:"'Playfair Display',serif",fontSize:28,color:'#f0e6d3'}}>Batch Edit</h1>
+        <div style={{fontSize:13,color:'#8b7355',marginTop:6}}>Scan the barrels you want to change, then apply one edit to all of them — extract, dump, move to a new row, change brew ID, and more. (You can also tick barrels in the Inventory list.)</div></div>
+      <div className="card" style={{marginBottom:16}}>
+        <label style={lS}>Scan barcode (press Enter)</label>
+        <input ref={ref} style={{...iS,fontFamily:'monospace',fontSize:16}} value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){add(text);setText('');}}} placeholder="Scan here…"/>
+        <details style={{marginTop:12}}><summary style={{cursor:'pointer',color:'#8b7355',fontSize:13}}>Or paste a list of barcodes</summary>
+          <textarea style={{...iS,minHeight:80,fontFamily:'monospace',marginTop:8}} value={paste} onChange={e=>setPaste(e.target.value)} placeholder="One per line, or separated by commas/spaces"/>
+          <button onClick={()=>{add(paste);setPaste('');}} style={{...bG,marginTop:8}}>Add list</button></details>
+      </div>
+      <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:12,flexWrap:'wrap'}}>
+        <div style={{color:'#f0e6d3',fontSize:14}}>{found.length} barrel{found.length===1?'':'s'} selected{missing>0&&<span style={{color:'#f97316'}}> · {missing} not found</span>}</div>
+        <button disabled={!found.length} onClick={()=>onEdit(found.map(x=>x.id),()=>setList([]))} style={{...bP,opacity:found.length?1:.4}}>Edit selected →</button>
+        {list.length>0&&<button onClick={()=>setList([])} style={bG}>Clear</button>}
+      </div>
+      <div className="card" style={{padding:0}}>
+        {list.length===0&&<div style={{padding:24,color:'#4a3f35',textAlign:'center'}}>Nothing scanned yet.</div>}
+        {list.slice(0,300).map(x=>(
+          <div key={x.code} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'9px 16px',borderBottom:'1px solid rgba(255,255,255,.05)'}}>
+            <span style={{fontFamily:'monospace',color:x.id?'#f0e6d3':'#f97316'}}>{x.code}</span>
+            <span style={{fontSize:12,color:'#6b5d4f'}}>{x.id?((x.b.brands?.name||'—')+' · '+(x.b.sections?.name||'no section')+' R'+(x.b.row_number||'?')+' · '+scBadge(x.b.status)[1]):'not in system'}</span>
+            <button onClick={()=>setList(p=>p.filter(y=>y.code!==x.code))} style={{background:'none',border:'none',color:'#6b5d4f',cursor:'pointer',fontSize:16}}>×</button>
+          </div>
+        ))}
+        {list.length>300&&<div style={{padding:10,fontSize:12,color:'#6b5d4f',textAlign:'center'}}>Showing newest 300 of {list.length}</div>}
+      </div>
+    </div>
+  );
+}
+
+function DistCode({d,setDists,showToast}){
+  const [v,setV]=useState(d.code||'');
+  const save=async()=>{
+    const c=v.trim().toUpperCase().replace(/[^A-Z0-9]/g,'');setV(c);
+    if(c===(d.code||''))return;
+    const{error}=await sb.from('distilleries').update({code:c||null}).eq('id',d.id);
+    if(error){showToast('Could not save code: '+error.message,'#ef4444');return;}
+    setDists(p=>p.map(x=>x.id===d.id?{...x,code:c}:x));showToast('Code saved');
+  };
+  return <input value={v} onChange={e=>setV(e.target.value)} onBlur={save} onKeyDown={e=>{if(e.key==='Enter')e.target.blur();}} placeholder="Code" maxLength={6} style={{...iS,width:90,fontFamily:'monospace',textTransform:'uppercase',padding:'6px 10px'}}/>;
+}
+
 function SettingsPage({threshold,setThreshold,brands,setBrands,types,setTypes,dists,setDists,sections,setSections,showToast}){
   const [tab,setTab]=useState('general');
   const [newThresh,setNewThresh]=useState(String(threshold));
@@ -589,7 +947,7 @@ function SettingsPage({threshold,setThreshold,brands,setBrands,types,setTypes,di
         <div className="card">{brands.map(b=><div key={b.id} style={{display:'flex',justifyContent:'space-between',padding:'8px 0',borderBottom:'1px solid rgba(255,255,255,.05)'}}><span style={{color:'#f0e6d3'}}>{b.name}</span><span style={{fontFamily:'monospace',fontSize:12,color:'#8b7355'}}>{b.code}</span></div>)}</div>
       </div>)}
       {tab==='types'&&(<div style={{maxWidth:400}}><div className="card" style={{marginBottom:14}}><div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:12}}>Add Type</div><div style={{display:'flex',gap:10}}><input style={{...iS,flex:1}} value={newType} onChange={e=>setNewType(e.target.value)} placeholder="e.g. Port Wine"/><button onClick={async()=>{if(await addSimple('barrel_types',setTypes,newType))setNewType('');}} style={bP}>+</button></div></div><div className="card">{types.map(t=><div key={t.id} style={{padding:'8px 0',borderBottom:'1px solid rgba(255,255,255,.05)',color:'#f0e6d3',fontSize:14}}>{t.name}</div>)}</div></div>)}
-      {tab==='distilleries'&&(<div style={{maxWidth:400}}><div className="card" style={{marginBottom:14}}><div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:12}}>Add Distillery</div><div style={{display:'flex',gap:10}}><input style={{...iS,flex:1}} value={newDist} onChange={e=>setNewDist(e.target.value)} placeholder="e.g. Bardstown Bourbon"/><button onClick={async()=>{if(await addSimple('distilleries',setDists,newDist))setNewDist('');}} style={bP}>+</button></div></div><div className="card">{dists.map(d=><div key={d.id} style={{padding:'8px 0',borderBottom:'1px solid rgba(255,255,255,.05)',color:'#f0e6d3',fontSize:14}}>{d.name}</div>)}</div></div>)}
+      {tab==='distilleries'&&(<div style={{maxWidth:520}}><div className="card" style={{marginBottom:14}}><div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:12}}>Add Distillery</div><div style={{display:'flex',gap:10}}><input style={{...iS,flex:1}} value={newDist} onChange={e=>setNewDist(e.target.value)} placeholder="e.g. Bardstown Bourbon"/><button onClick={async()=>{if(await addSimple('distilleries',setDists,newDist))setNewDist('');}} style={bP}>+</button></div></div><div className="card"><div style={{fontSize:12,color:'#8b7355',marginBottom:8}}>Barcode code = the letters after the number on labels (e.g. WT, BT).</div>{dists.map(d=><div key={d.id} style={{padding:'8px 0',borderBottom:'1px solid rgba(255,255,255,.05)',color:'#f0e6d3',fontSize:14,display:'flex',justifyContent:'space-between',alignItems:'center',gap:10}}><span>{d.name}</span><DistCode d={d} setDists={setDists} showToast={showToast}/></div>)}</div></div>)}
       {tab==='sections'&&(<div style={{maxWidth:400}}><div className="card" style={{marginBottom:14}}><div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:12}}>Add Section</div><div style={{display:'flex',gap:10}}><input style={{...iS,flex:1}} value={newSec} onChange={e=>setNewSec(e.target.value)} placeholder="e.g. C1N"/><button onClick={async()=>{if(await addSimple('sections',setSections,newSec))setNewSec('');}} style={bP}>+</button></div></div><div className="card">{sections.map(s=><div key={s.id} style={{padding:'8px 0',borderBottom:'1px solid rgba(255,255,255,.05)',color:'#f0e6d3',fontSize:14}}>{s.name}</div>)}</div></div>)}
     </div>
   );
@@ -612,6 +970,9 @@ function App(){
   const [filters,setFilters]=useState({section:'',type:'',status:'',leaky:false,late:false});
   const [modalBarrel,setModalBarrel]=useState(null);
   const [isNew,setIsNew]=useState(false);
+  const [sel,setSel]=useState(()=>new Set());
+  const [showN,setShowN]=useState(200);
+  const [bulk,setBulk]=useState(null);
 
   const showToast=(msg,color='#22c55e')=>{setToast({msg,color});setTimeout(()=>setToast(null),3500);};
 
@@ -629,11 +990,18 @@ function App(){
       sb.from('distilleries').select('*').eq('active',true).order('name'),
       sb.from('sections').select('*').eq('active',true).order('sort_order'),
       sb.from('settings').select('*'),
-      sb.from('barrels').select('*,brands(name,code),barrel_types(name),distilleries(name),sections(name,sort_order)').order('created_at',{ascending:false}),
+      Promise.resolve({data:[]}),
     ]);
     setProfile(prof.data);setBrands(br.data||[]);setTypes(ty.data||[]);setDists(di.data||[]);setSections(se.data||[]);
     const t=st.data?.find(s=>s.key==='late_fill_threshold_days');setThreshold(parseInt(t?.value||'14'));
-    setBarrels(ba.data||[]);
+    let all=[];
+    for(let from=0;;from+=1000){
+      const r=await sb.from('barrels').select('*,brands(name,code),barrel_types(name),distilleries(name),sections(name,sort_order)').order('created_at',{ascending:false}).order('id').range(from,from+999);
+      if(r.error){showToast('Could not load barrels: '+r.error.message,'#ef4444');break;}
+      all=all.concat(r.data||[]);
+      if(!r.data||r.data.length<1000)break;
+    }
+    setBarrels(all);
   };
   useEffect(()=>{if(user)loadAll();},[user]);
 
@@ -656,6 +1024,7 @@ function App(){
   const leakers=enriched.filter(b=>b.leaky).length;
   const dumps=enriched.filter(b=>b.status==='dump').length;
   const emptied=enriched.filter(b=>b.status==='emptied').length;
+  const awaiting=enriched.filter(b=>b.status==='received').length;
   const lateFills=enriched.filter(b=>b._lateFill).length;
   const avgQa=total>0?(enriched.filter(b=>b.qa_rating).reduce((a,b)=>a+(b.qa_rating||0),0)/(enriched.filter(b=>b.qa_rating).length||1)).toFixed(1):'—';
 
@@ -673,6 +1042,8 @@ function App(){
     {id:'dashboard',label:'Dashboard',icon:'⬡'},
     {id:'inventory',label:'Inventory',icon:'▦'},
     {id:'batch',label:'Batch Scan',icon:'◉',badge:'SCAN'},
+    {id:'batchedit',label:'Batch Edit',icon:'✎'},
+    ...(isAdmin?[{id:'labels',label:'Print Labels',icon:'▤'}]:[]),
     {id:'locations',label:'Locations',icon:'◈'},
     {id:'reports',label:'Reports',icon:'◎'},
     ...(isAdmin?[{id:'settings',label:'Settings',icon:'⚙'}]:[]),
@@ -714,6 +1085,7 @@ function App(){
             <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:16,marginBottom:32}}>
               <StatCard label="Total Barrels" value={total} accent="#c4821f" sub="All records"/>
               <StatCard label="Active" value={active} accent="#22c55e" sub={total>0?`${Math.round(active/total*100)}% of inventory`:''}/>
+              <StatCard label="Awaiting Fill" value={awaiting} accent="#38bdf8" sub="Labeled, not yet filled"/>
               <StatCard label="Extracted" value={emptied} accent="#8b5cf6" sub="Emptied barrels"/>
               <StatCard label="Leaking" value={leakers} accent="#ef4444" sub="Needs attention"/>
               <StatCard label="For Dump" value={dumps} accent="#6b5d4f" sub="QA rated 1"/>
@@ -764,6 +1136,7 @@ function App(){
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-end',marginBottom:24}}>
               <div><div style={{fontSize:12,color:'#c4821f',textTransform:'uppercase',letterSpacing:'.12em',marginBottom:4}}>All Barrels</div><h1 style={{fontFamily:"'Playfair Display',serif",fontSize:28,color:'#f0e6d3'}}>Inventory</h1></div>
               <div style={{display:'flex',gap:10}}>
+                <button onClick={()=>setPage('batchedit')} style={{background:'rgba(196,130,31,.1)',border:'1px solid rgba(196,130,31,.3)',borderRadius:10,color:'#c4821f',padding:'11px 18px',cursor:'pointer',fontSize:13,fontFamily:"'Crimson Text',serif"}}>✎ Batch Edit</button>
                 <button onClick={()=>setPage('batch')} style={{background:'rgba(34,197,94,.1)',border:'1px solid rgba(34,197,94,.25)',borderRadius:10,color:'#22c55e',padding:'11px 18px',cursor:'pointer',fontSize:13,fontFamily:"'Crimson Text',serif"}}>◉ Batch Scan</button>
                 <button onClick={()=>{setIsNew(true);setModalBarrel({});}} style={bP}>+ Add Barrel</button>
               </div>
@@ -772,19 +1145,21 @@ function App(){
               <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search barcode, brand, brew ID…" style={{flex:1,minWidth:200,...iS}}/>
               <select value={filters.section} onChange={e=>setFilters(f=>({...f,section:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Sections</option>{sections.map(s=><option key={s.id}>{s.name}</option>)}</select>
               <select value={filters.type} onChange={e=>setFilters(f=>({...f,type:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Types</option>{types.map(t=><option key={t.id}>{t.name}</option>)}</select>
-              <select value={filters.status} onChange={e=>setFilters(f=>({...f,status:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Statuses</option><option value="active">Active</option><option value="flagged">Flagged</option><option value="dump">Dump</option><option value="emptied">Extracted</option></select>
+              <select value={filters.status} onChange={e=>setFilters(f=>({...f,status:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Statuses</option><option value="received">Awaiting Fill</option><option value="active">Active</option><option value="flagged">Flagged</option><option value="dump">Dump</option><option value="emptied">Extracted</option></select>
               <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',color:'#a09080',fontSize:13}}><input type="checkbox" checked={filters.leaky} onChange={e=>setFilters(f=>({...f,leaky:e.target.checked}))} style={{accentColor:'#ef4444'}}/> Leakers</label>
               <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',color:'#f97316',fontSize:13}}><input type="checkbox" checked={filters.late} onChange={e=>setFilters(f=>({...f,late:e.target.checked}))} style={{accentColor:'#f97316'}}/> Late Fill PI</label>
             </div>
             <div style={{background:'rgba(255,255,255,.02)',border:'1px solid rgba(255,255,255,.07)',borderRadius:12,overflow:'hidden'}}>
-              <div style={{display:'grid',gridTemplateColumns:'100px 1fr 100px 110px 80px 80px 80px 130px',gap:8,padding:'10px 18px',borderBottom:'1px solid rgba(255,255,255,.08)',background:'rgba(255,255,255,.03)'}}>
+              <div style={{display:'grid',gridTemplateColumns:'28px 100px 1fr 100px 110px 80px 80px 80px 130px',gap:8,padding:'10px 18px',borderBottom:'1px solid rgba(255,255,255,.08)',background:'rgba(255,255,255,.03)'}}>
+                <input type="checkbox" checked={filtered.length>0&&filtered.every(b=>sel.has(b.id))} onChange={e=>setSel(e.target.checked?new Set(filtered.map(b=>b.id)):new Set())} title="Select all matching" style={{accentColor:'#c4821f'}}/>
                 {['Barcode','Brand / Type','Location','Distillery','Received','Flags','QA','Status'].map(h=><div key={h} style={{fontSize:10,color:'#6b5d4f',textTransform:'uppercase',letterSpacing:'.1em'}}>{h}</div>)}
               </div>
               {filtered.length===0&&<div style={{padding:32,textAlign:'center',color:'#4a3f35'}}>No barrels match your filters.</div>}
-              {filtered.map(b=>(
-                <div key={b.id} style={{display:'grid',gridTemplateColumns:'100px 1fr 100px 110px 80px 80px 80px 130px',gap:8,alignItems:'center',padding:'13px 18px',borderBottom:'1px solid rgba(255,255,255,.05)'}}
+              {filtered.slice(0,showN).map(b=>(
+                <div key={b.id} style={{display:'grid',gridTemplateColumns:'28px 100px 1fr 100px 110px 80px 80px 80px 130px',gap:8,alignItems:'center',padding:'13px 18px',borderBottom:'1px solid rgba(255,255,255,.05)'}}
                   onMouseEnter={e=>e.currentTarget.style.background='rgba(255,255,255,.04)'}
                   onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                  <input type="checkbox" checked={sel.has(b.id)} onChange={e=>setSel(p=>{const n=new Set(p);if(e.target.checked)n.add(b.id);else n.delete(b.id);return n;})} style={{accentColor:'#c4821f'}}/>
                   <div onClick={()=>{setModalBarrel(b);setIsNew(false);}} style={{fontFamily:'monospace',fontSize:12,color:'#8b7355',cursor:'pointer'}}>{b.barcode}</div>
                   <div onClick={()=>{setModalBarrel(b);setIsNew(false);}} style={{cursor:'pointer'}}>
                     <div style={{fontFamily:"'Playfair Display',serif",fontSize:13,color:'#f0e6d3'}}>{b.brands?.name||'—'}</div>
@@ -806,11 +1181,20 @@ function App(){
                 </div>
               ))}
             </div>
-            <div style={{marginTop:10,fontSize:12,color:'#4a3f35'}}>Showing {filtered.length} of {total} barrels</div>
+            {filtered.length>showN&&<div style={{textAlign:'center',marginTop:12}}><button onClick={()=>setShowN(n=>n+300)} style={bG}>Show 300 more ({filtered.length-showN} not shown)</button></div>}
+            <div style={{marginTop:10,fontSize:12,color:'#4a3f35'}}>Showing {Math.min(showN,filtered.length)} of {filtered.length} matching ({total} total barrels)</div>
+            {sel.size>0&&<div style={{position:'sticky',bottom:16,marginTop:14,background:'#1a1209',border:'1px solid rgba(196,130,31,.5)',borderRadius:12,padding:'12px 18px',display:'flex',alignItems:'center',gap:12,boxShadow:'0 8px 24px rgba(0,0,0,.5)'}}>
+              <span style={{color:'#f0e6d3',fontSize:14}}>{sel.size} selected</span>
+              <button onClick={()=>setBulk({ids:[...sel],done:()=>setSel(new Set())})} style={bP}>Edit selected</button>
+              <button onClick={()=>setSel(new Set())} style={bG}>Clear</button>
+            </div>}
           </div>
         )}
 
-        {page==='batch'&&<BatchPage user={user} brands={brands} types={types} dists={dists} sections={sections} threshold={threshold} onDone={loadAll} showToast={showToast}/>}
+        {page==='batch'&&<BatchPage user={user} barrels={barrels} brands={brands} types={types} dists={dists} sections={sections} threshold={threshold} onDone={loadAll} showToast={showToast}/>}
+
+        {page==='batchedit'&&<BatchEditPage barrels={enriched} showToast={showToast} onEdit={(ids,done)=>setBulk({ids,done})}/>}
+        {page==='labels'&&isAdmin&&<LabelsPage user={user} dists={dists} brands={brands} types={types} barrels={barrels} onDone={loadAll} showToast={showToast}/>}
 
         {page==='locations'&&(
           <div>
@@ -927,6 +1311,7 @@ function App(){
         {page==='settings'&&isAdmin&&<SettingsPage threshold={threshold} setThreshold={setThreshold} brands={brands} setBrands={setBrands} types={types} setTypes={setTypes} dists={dists} setDists={setDists} sections={sections} setSections={setSections} showToast={showToast}/>}
       </div>
 
+      {bulk&&<BulkEditModal ids={bulk.ids} barrels={enriched} user={user} brands={brands} types={types} dists={dists} sections={sections} threshold={threshold} onClose={()=>setBulk(null)} onDone={()=>{loadAll();if(bulk.done)bulk.done();}} showToast={showToast}/>}
       {modalBarrel!==null&&<BarrelModal barrel={isNew?null:modalBarrel} onClose={()=>setModalBarrel(null)} onSaved={saveDone} user={user} brands={brands} types={types} dists={dists} sections={sections} threshold={threshold}/>}
     </div>
   );
