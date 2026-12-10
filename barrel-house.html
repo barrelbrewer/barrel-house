@@ -9,6 +9,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#100c06;color:#f0e6d3;font-family:'Crimson Text',serif;min-height:100vh}
@@ -32,8 +33,10 @@ const sb = window.supabase.createClient(
   'sb_publishable_t8Tgj0cOihHOa_hboOhXSw_b8SRRf4c'
 );
 
-const QAL={1:'Dump — Unsaleable',2:'Very Poor',3:'Below Average',4:'Fair',5:'Average',6:'Good',7:'Very Good',8:'Perfect — Premium'};
-const QAC={1:'#ef4444',2:'#f97316',3:'#f97316',4:'#eab308',5:'#eab308',6:'#84cc16',7:'#22c55e',8:'#10b981'};
+const QAL={1:'Dump — Unsaleable',2:'Very Poor',3:'Below Average',4:'Fair',5:'Average',6:'Good',7:'Very Good',8:'Excellent',9:'Perfect — Premium'};
+const QA_MAX=9;
+const isDumpQa=r=>!!r&&r<=1;
+const QAC={1:'#ef4444',2:'#f97316',3:'#f97316',4:'#eab308',5:'#eab308',6:'#84cc16',7:'#22c55e',8:'#10b981',9:'#14b8a6'};
 const STATUSES=[
   {s:'received',label:'Awaiting Fill',color:'#38bdf8',icon:'◌'},
   {s:'active',label:'Active',color:'#22c55e',icon:'●'},
@@ -226,11 +229,11 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
     section_id:'',row_number:'',stack:'',level:'',
     wet:true,leaky:false,barrel_type_id:'',distillery_id:'',
     distillery_date_filled:'',date_received:'',date_filled:'',
-    qa_rating:5,notes:'',status:'active',date_emptied:'',
+    qa_rating:null,notes:'',status:'active',date_emptied:'',
     ...(barrel||{})
   });
   const [qaNote,setQaNote]=useState('');
-  const [qaRating,setQaRating]=useState(5);
+  const [qaRating,setQaRating]=useState(null);
   const [qaHistory,setQaHistory]=useState([]);
   const [busy,setBusy]=useState(false);
   const [err,setErr]=useState('');
@@ -285,16 +288,16 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
       barrelId=res.data?.id;
     }
     if(res.error){setErr(res.error.message);setBusy(false);return;}
-    if(f.qa_rating&&barrelId){
+    if(!isEdit&&f.qa_rating&&barrelId){
       await sb.from('qa_history').insert([{barrel_id:barrelId,rating:f.qa_rating,note:qaNote||null,evaluated_by:user.id}]);
     }
     onSaved();
   };
 
   const addQaEntry=async()=>{
-    if(!barrel?.id)return;
+    if(!barrel?.id||!qaRating)return;
     await sb.from('qa_history').insert([{barrel_id:barrel.id,rating:qaRating,note:qaNote||null,evaluated_by:user.id}]);
-    await sb.from('barrels').update({qa_rating:qaRating,status:qaRating<=1?'dump':f.leaky?'flagged':f.status==='emptied'?'emptied':'active'}).eq('id',barrel.id);
+    await sb.from('barrels').update({qa_rating:qaRating,status:isDumpQa(qaRating)?'dump':f.leaky?'flagged':f.status==='emptied'?'emptied':'active'}).eq('id',barrel.id);
     const{data}=await sb.from('qa_history').select('*').eq('barrel_id',barrel.id).order('evaluated_at',{ascending:false});
     setQaHistory(data||[]);set('qa_rating',qaRating);setQaNote('');
   };
@@ -418,14 +421,15 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
         <div className="card" style={{marginBottom:20}}>
           <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>🥃 {isEdit?'Add QA Evaluation':'Initial QA Rating'}</div>
           <div style={{display:'flex',gap:8,marginBottom:12,flexWrap:'wrap'}}>
-            {[1,2,3,4,5,6,7,8].map(n=>(
+            <button onClick={()=>isEdit?setQaRating(null):set('qa_rating',null)} style={{minWidth:52,height:40,borderRadius:8,border:`2px solid ${(isEdit?qaRating:f.qa_rating)?'rgba(255,255,255,.1)':'#8b7355'}`,background:(isEdit?qaRating:f.qa_rating)?'transparent':'rgba(139,115,85,.25)',color:(isEdit?qaRating:f.qa_rating)?'#6b5d4f':'#f0e6d3',fontWeight:700,cursor:'pointer',fontSize:13}}>N/A</button>
+            {[1,2,3,4,5,6,7,8,9].map(n=>(
               <button key={n} onClick={()=>isEdit?setQaRating(n):set('qa_rating',n)} style={{width:40,height:40,borderRadius:8,border:`2px solid ${(isEdit?qaRating:f.qa_rating)===n?QAC[n]:'rgba(255,255,255,.1)'}`,background:(isEdit?qaRating:f.qa_rating)===n?QAC[n]+'33':'transparent',color:(isEdit?qaRating:f.qa_rating)===n?QAC[n]:'#6b5d4f',fontWeight:700,cursor:'pointer',fontSize:15}}>{n}</button>
             ))}
           </div>
-          <div style={{fontSize:12,color:QAC[isEdit?qaRating:f.qa_rating],marginBottom:12,fontWeight:600}}>QA {isEdit?qaRating:f.qa_rating} — {QAL[isEdit?qaRating:f.qa_rating]}</div>
+          <div style={{fontSize:12,color:QAC[isEdit?qaRating:f.qa_rating],marginBottom:12,fontWeight:600}}>{(isEdit?qaRating:f.qa_rating)?('QA '+(isEdit?qaRating:f.qa_rating)+' — '+QAL[isEdit?qaRating:f.qa_rating]):'No QA score yet (N/A)'}</div>
           <div style={{display:'flex',gap:10}}>
             <input style={{...iS,flex:1}} value={qaNote} onChange={e=>setQaNote(e.target.value)} placeholder="Tasting note…"/>
-            {isEdit&&<button onClick={addQaEntry} style={{...bP,padding:'9px 16px'}}>Log</button>}
+            {isEdit&&<button onClick={addQaEntry} disabled={!qaRating} style={{...bP,padding:'9px 16px',opacity:qaRating?1:.4}}>Log</button>}
           </div>
           {isEdit&&qaHistory.length>0&&(
             <div style={{marginTop:14}}>
@@ -461,7 +465,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
     section_id:'',row_number:'',stack:'',level:'',
     wet:true,leaky:false,barrel_type_id:'',distillery_id:'',
     distillery_date_filled:'',date_received:'',date_filled:'',
-    qa_rating:5,qa_note:''
+    qa_rating:null,qa_note:''
   });
   const [busy,setBusy]=useState(false);
   const ref=useRef(null);
@@ -480,6 +484,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
   const okItems=scanned.filter(s=>s.st==='ok'||(mode==='qa'&&s.st==='found'));
   const lateFill=calcLateFill(shared.date_received,shared.date_filled,threshold);
   const commit=async()=>{
+    if(mode==='qa'&&!shared.qa_rating){showToast('Pick a QA rating first','#ef4444');return;}
     setBusy(true);
     if(mode==='add'){
       const rows=okItems.filter(s=>!s.id).map(s=>({
@@ -495,7 +500,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
         date_filled:shared.date_filled||null,
         qa_rating:shared.qa_rating,
         pi_late_fill:lateFill.isLate,pi_late_fill_days:lateFill.days,
-        status:shared.qa_rating<=1?'dump':shared.leaky?'flagged':'active',
+        status:isDumpQa(shared.qa_rating)?'dump':shared.leaky?'flagged':'active',
         created_by:user.id
       }));
       let inserted=[];
@@ -508,7 +513,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
       const existing=okItems.filter(s=>s.id);
       for(const s of existing){
         const keep=['brand_id','tanker_code','brew_id','section_id','row_number','stack','level','barrel_type_id','distillery_id','distillery_date_filled','date_received','date_filled'];
-        const upd={wet:shared.wet,leaky:shared.leaky,qa_rating:shared.qa_rating,status:shared.qa_rating<=1?'dump':shared.leaky?'flagged':'active'};
+        const upd={wet:shared.wet,leaky:shared.leaky,qa_rating:shared.qa_rating,status:isDumpQa(shared.qa_rating)?'dump':shared.leaky?'flagged':'active'};
         keep.forEach(k=>{if(shared[k])upd[k]=shared[k];});
         const cur=barrels.find(b=>b.id===s.id)||{};
         const lf=calcLateFill(upd.date_received||cur.date_received,upd.date_filled||cur.date_filled,threshold);
@@ -521,7 +526,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
       }
     } else {
       for(const s of okItems){
-        await sb.from('barrels').update({qa_rating:shared.qa_rating,status:shared.qa_rating<=1?'dump':'active'}).eq('id',s.id);
+        await sb.from('barrels').update({qa_rating:shared.qa_rating,status:isDumpQa(shared.qa_rating)?'dump':'active'}).eq('id',s.id);
         await sb.from('qa_history').insert([{barrel_id:s.id,rating:shared.qa_rating,note:shared.qa_note||null,evaluated_by:user.id}]);
       }
     }
@@ -615,11 +620,12 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
         <div className="card" style={{marginBottom:20}}>
           <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>🥃 QA Rating — Applied to All</div>
           <div style={{display:'flex',gap:8,marginBottom:12,flexWrap:'wrap'}}>
-            {[1,2,3,4,5,6,7,8].map(n=>(
+            <button onClick={()=>setSF('qa_rating',null)} style={{minWidth:56,height:44,borderRadius:8,border:`2px solid ${shared.qa_rating?'rgba(255,255,255,.1)':'#8b7355'}`,background:shared.qa_rating?'transparent':'rgba(139,115,85,.25)',color:shared.qa_rating?'#6b5d4f':'#f0e6d3',fontWeight:700,cursor:'pointer',fontSize:14}}>N/A</button>
+            {[1,2,3,4,5,6,7,8,9].map(n=>(
               <button key={n} onClick={()=>setSF('qa_rating',n)} style={{width:44,height:44,borderRadius:8,border:`2px solid ${shared.qa_rating===n?QAC[n]:'rgba(255,255,255,.1)'}`,background:shared.qa_rating===n?QAC[n]+'33':'transparent',color:shared.qa_rating===n?QAC[n]:'#6b5d4f',fontWeight:700,cursor:'pointer',fontSize:16}}>{n}</button>
             ))}
           </div>
-          <div style={{fontSize:12,color:QAC[shared.qa_rating],marginBottom:12,fontWeight:600}}>QA {shared.qa_rating} — {QAL[shared.qa_rating]}</div>
+          <div style={{fontSize:12,color:QAC[shared.qa_rating],marginBottom:12,fontWeight:600}}>{shared.qa_rating?('QA '+shared.qa_rating+' — '+QAL[shared.qa_rating]):'No QA score yet (N/A)'}</div>
           <input style={iS} value={shared.qa_note} onChange={e=>setSF('qa_note',e.target.value)} placeholder="Shared tasting note…"/>
         </div>
         <div style={{display:'flex',gap:10,justifyContent:'flex-end'}}>
@@ -633,7 +639,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
           <div style={{display:'flex',gap:12,flexWrap:'wrap'}}>
             {mode==='add'&&shared.date_received&&<span style={{fontSize:12,color:'#c4821f'}}>· Received {fmt(shared.date_received)}</span>}
             {mode==='add'&&shared.date_filled&&<span style={{fontSize:12,color:'#8b7355'}}>· Filled {fmt(shared.date_filled)}</span>}
-            <span style={{fontSize:12,color:QAC[shared.qa_rating]}}>· QA {shared.qa_rating} — {QAL[shared.qa_rating]}</span>
+            <span style={{fontSize:12,color:QAC[shared.qa_rating]||'#6b5d4f'}}>· {shared.qa_rating?('QA '+shared.qa_rating+' — '+QAL[shared.qa_rating]):'QA N/A'}</span>
             {lateFill.isLate&&<span style={{fontSize:12,color:'#f97316'}}>· ⚠ Late Fill PI ({lateFill.days} days)</span>}
           </div>
         </div>
@@ -845,7 +851,7 @@ function BulkEditModal({ids,barrels,user,brands,types,dists,sections,threshold,o
           {sel('Leaky','leaky',yn)}
           {txt('Date received','date_received','date')}
           {txt('Date filled','date_filled','date')}
-          {sel('QA rating','qa_rating',[1,2,3,4,5,6,7,8].map(n=>({v:String(n),l:n+' — '+QAL[n]})))}
+          {sel('QA rating','qa_rating',[1,2,3,4,5,6,7,8,9].map(n=>({v:String(n),l:n+' — '+QAL[n]})))}
           {f.qa_rating!==''&&txt('QA note (optional)','qa_note')}
         </div>
         {err&&<div style={{color:'#ef4444',fontSize:13,marginBottom:10}}>{err}</div>}
@@ -938,6 +944,239 @@ function TeamTab({showToast}){
             <label style={{display:'flex',alignItems:'center',gap:6,color:'#a09080',fontSize:13,cursor:'pointer'}}><input type="checkbox" checked={!!p.can_print_labels} onChange={e=>toggle(p,e.target.checked)} style={{accentColor:'#c4821f'}}/> Can print labels</label>}
         </div>
       ))}
+    </div>
+  );
+}
+
+// ── Excel / CSV import (admin) ────────────────────────────────
+const IMP_FIELDS=[
+  {k:'barcode',l:'Barcode',req:true,syn:['barcode','bar code','barrel id','barrel number','barrel','id']},
+  {k:'brand',l:'Brand',syn:['brand','brand id','brand name']},
+  {k:'tanker_code',l:'Tanker code',syn:['tanker','tanker code','tanker #']},
+  {k:'brew_id',l:'Brew ID',syn:['brew','brew id','brew #']},
+  {k:'section',l:'Section / warehouse area',syn:['section','warehouse','area','location']},
+  {k:'row_number',l:'Row',syn:['row','aisle','row number']},
+  {k:'stack',l:'Stack',syn:['stack']},
+  {k:'level',l:'Level',syn:['level','tier']},
+  {k:'barrel_type',l:'Barrel type',syn:['type','barrel type']},
+  {k:'distillery',l:'Distillery',syn:['distillery','source','source distillery']},
+  {k:'distillery_date_filled',l:'Distillery fill date',syn:['distillery fill date','distillery date filled','dist fill date']},
+  {k:'date_received',l:'Date received',syn:['received','date received','receive date']},
+  {k:'date_filled',l:'Date filled',syn:['filled','date filled','fill date']},
+  {k:'date_emptied',l:'Date emptied',syn:['emptied','date emptied','extracted']},
+  {k:'qa_rating',l:'QA rating (1-9)',syn:['qa','qa rating','rating','score','taste score']},
+  {k:'wet',l:'Wet / Dry',syn:['wet','dry','wet/dry','dry/wet']},
+  {k:'leaky',l:'Leaky',syn:['leaky','leak','leaker']},
+  {k:'status',l:'Status',syn:['status']},
+  {k:'notes',l:'Notes',syn:['notes','note','comments']},
+];
+const impNorm=s=>String(s==null?'':s).toLowerCase().replace(/[^a-z0-9#\/ ]+/g,' ').replace(/\s+/g,' ').trim();
+const impAutoMap=headers=>{
+  const hn=headers.map(impNorm),used=new Set(),map={};
+  IMP_FIELDS.forEach(f=>{map[f.k]='';});
+  IMP_FIELDS.forEach(f=>{const i=hn.findIndex((h,ix)=>!used.has(ix)&&h&&f.syn.includes(h));if(i>=0){map[f.k]=i;used.add(i);}});
+  // loose match, longest keyword first so "distillery fill date" is not taken by "distillery"
+  IMP_FIELDS.forEach(f=>{
+    if(map[f.k]!=='')return;
+    const best=f.syn.filter(x=>x.length>=4).sort((a,b)=>b.length-a.length);
+    const i=hn.findIndex((h,ix)=>!used.has(ix)&&h&&best.some(x=>h.includes(x)&&!(f.k==='distillery'&&h.includes('date'))&&!(f.k==='date_filled'&&h.includes('distillery'))));
+    if(i>=0){map[f.k]=i;used.add(i);}
+  });
+  return map;
+};
+// returns {v:'YYYY-MM-DD'|null, bad:boolean}
+const impDate=v=>{
+  if(v===''||v==null)return{v:null,bad:false};
+  const iso=(y,m,d)=>{if(y<100)y+=2000;const dt=new Date(Date.UTC(y,m-1,d));if(dt.getUTCFullYear()!==y||dt.getUTCMonth()!==m-1||dt.getUTCDate()!==d)return{v:null,bad:true};return{v:dt.toISOString().slice(0,10),bad:false};};
+  if(v instanceof Date)return{v:new Date(v.getTime()+12*3600000).toISOString().slice(0,10),bad:false};
+  if(typeof v==='number'){if(v>20000&&v<80000)return{v:new Date(Date.UTC(1899,11,30)+Math.round(v)*86400000).toISOString().slice(0,10),bad:false};return{v:null,bad:true};}
+  const s=String(v).trim();let m;
+  if((m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)))return iso(+m[1],+m[2],+m[3]);
+  if((m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/)))return iso(+m[3],+m[1],+m[2]);
+  return{v:null,bad:true};
+};
+const impBool=(v,dflt)=>{
+  const s=impNorm(v);if(!s)return dflt;
+  if(['yes','y','true','1','x','wet','leaky','leak'].includes(s))return true;
+  if(['no','n','false','0','dry'].includes(s))return false;
+  return dflt;
+};
+const impStatus=(v,rec)=>{
+  const s=impNorm(v);
+  if(s.includes('dump'))return'dump';
+  if(s.includes('empt')||s.includes('extract'))return'emptied';
+  if(s.includes('flag'))return'flagged';
+  if(s.includes('await')||s.includes('receiv'))return'received';
+  if(s.includes('active'))return'active';
+  if(rec.date_emptied)return'emptied';
+  return rec.date_filled?'active':'received';
+};
+
+function ImportPage({user,barrels,brands,types,dists,sections,threshold,onDone,showToast}){
+  const [fileName,setFileName]=useState('');
+  const [wb,setWb]=useState(null);
+  const [sheet,setSheet]=useState('');
+  const [rows,setRows]=useState([]);
+  const [hdrRow,setHdrRow]=useState(1);
+  const [map,setMap]=useState({});
+  const [create,setCreate]=useState(true);
+  const [dup,setDup]=useState('skip');
+  const [busy,setBusy]=useState(false);
+  const [result,setResult]=useState(null);
+  const loadSheet=(book,name,hr)=>{
+    const ws=book.Sheets[name];
+    const arr=window.XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''});
+    setRows(arr);setMap(impAutoMap((arr[hr-1]||[]).map(x=>String(x))));
+  };
+  const onFile=async(e)=>{
+    const file=e.target.files&&e.target.files[0];if(!file)return;
+    if(!window.XLSX){showToast('Spreadsheet reader failed to load — refresh the page and try again','#ef4444');return;}
+    try{
+      const buf=await file.arrayBuffer();
+      const book=window.XLSX.read(buf,{type:'array'});
+      setWb(book);setFileName(file.name);setResult(null);setHdrRow(1);
+      const first=book.SheetNames[0];setSheet(first);loadSheet(book,first,1);
+    }catch(err){showToast('Could not read file: '+err.message,'#ef4444');}
+  };
+  const headers=(rows[hdrRow-1]||[]).map((h,i)=>({i,h:String(h||'').trim()||('Column '+(i+1))}));
+  const lookup=(arr,keyFn)=>{const m={};arr.forEach(x=>{keyFn(x).forEach(k=>{if(k)m[impNorm(k)]=x;});});return m;};
+  const L={
+    brand:lookup(brands,x=>[x.name,x.code]),barrel_type:lookup(types,x=>[x.name]),
+    distillery:lookup(dists,x=>[x.name,x.code]),section:lookup(sections,x=>[x.name]),
+  };
+  const have={};barrels.forEach(b=>{have[(b.barcode||'').toUpperCase()]=b;});
+  const cell=(r,k)=>{const c=map[k];return(c===''||c==null)?'':r[c];};
+  const txt=(r,k)=>{const v=cell(r,k);return v===''||v==null?'':String(v).trim();};
+  // parse
+  const recs=[];const seen=new Set();
+  const stats={blank:0,dupFile:0,badDates:0,badQa:0,existing:0};
+  const unknown={brand:new Set(),barrel_type:new Set(),distillery:new Set(),section:new Set()};
+  if(rows.length&&map.barcode!==''&&map.barcode!=null){
+    rows.slice(hdrRow).forEach(r=>{
+      const barcode=txt(r,'barcode');
+      if(!barcode){stats.blank++;return;}
+      const key=barcode.toUpperCase();
+      if(seen.has(key)){stats.dupFile++;return;}
+      seen.add(key);
+      const rec={barcode};
+      ['brand','barrel_type','distillery','section'].forEach(k=>{const n=txt(r,k);rec[k]=n;if(n&&!L[k][impNorm(n)])unknown[k].add(n);});
+      ['tanker_code','brew_id','row_number','stack','level','notes'].forEach(k=>{rec[k]=txt(r,k);});
+      ['distillery_date_filled','date_received','date_filled','date_emptied'].forEach(k=>{const d=impDate(cell(r,k));rec[k]=d.v;if(d.bad)stats.badDates++;});
+      const q=cell(r,'qa_rating');
+      if(q===''||q==null)rec.qa_rating=null;else{const n=Math.round(parseFloat(q));if(n>=1&&n<=9)rec.qa_rating=n;else{rec.qa_rating=null;stats.badQa++;}}
+      rec.wet=impBool(cell(r,'wet'),true);
+      rec.leaky=impBool(cell(r,'leaky'),false);
+      rec.status=impStatus(cell(r,'status'),rec);
+      if(have[key]){rec.existingId=have[key].id;stats.existing++;}
+      recs.push(rec);
+    });
+  }
+  const unkCount=Object.values(unknown).reduce((a,s)=>a+s.size,0);
+  const toAdd=recs.filter(r=>!r.existingId).length;
+  const toUpdate=dup==='update'?recs.filter(r=>r.existingId).length:0;
+
+  const run=async()=>{
+    setBusy(true);setResult(null);
+    try{
+      const ids={brand:{},barrel_type:{},distillery:{},section:{}};
+      const tbl={brand:'brands',barrel_type:'barrel_types',distillery:'distilleries',section:'sections'};
+      for(const k of Object.keys(ids)){
+        Object.keys(L[k]).forEach(n=>{ids[k][n]=L[k][n].id;});
+        if(create){
+          for(const name of unknown[k]){
+            const{data,error}=await sb.from(tbl[k]).insert([{name}]).select().single();
+            if(error)throw new Error('Could not create '+name+': '+error.message);
+            ids[k][impNorm(name)]=data.id;
+          }
+        }
+      }
+      const pick=(k,n)=>n?(ids[k][impNorm(n)]||null):null;
+      const build=rec=>{
+        const lf=calcLateFill(rec.date_received,rec.date_filled,threshold);
+        return{barcode:rec.barcode,brand_id:pick('brand',rec.brand),barrel_type_id:pick('barrel_type',rec.barrel_type),distillery_id:pick('distillery',rec.distillery),section_id:pick('section',rec.section),
+          tanker_code:rec.tanker_code||null,brew_id:rec.brew_id||null,row_number:rec.row_number||null,stack:rec.stack||null,level:rec.level||null,
+          distillery_date_filled:rec.distillery_date_filled,date_received:rec.date_received,date_filled:rec.date_filled,date_emptied:rec.date_emptied,
+          qa_rating:rec.qa_rating,wet:rec.wet,leaky:rec.leaky,status:rec.status,notes:rec.notes||null,pi_late_fill:lf.isLate,pi_late_fill_days:lf.days};
+      };
+      const adds=recs.filter(r=>!r.existingId);
+      let added=0,updated=0;
+      for(let i=0;i<adds.length;i+=200){
+        const chunk=adds.slice(i,i+200).map(r=>({...build(r),created_by:user.id}));
+        const{data,error}=await sb.from('barrels').insert(chunk).select('id,qa_rating');
+        if(error)throw new Error('Stopped after '+added+' barrels: '+error.message);
+        added+=chunk.length;
+        const rated=(data||[]).filter(x=>x.qa_rating);
+        if(rated.length)await sb.from('qa_history').insert(rated.map(x=>({barrel_id:x.id,rating:x.qa_rating,note:'Imported',evaluated_by:user.id})));
+      }
+      if(dup==='update'){
+        const ups=recs.filter(r=>r.existingId);
+        for(let i=0;i<ups.length;i+=15){
+          const res=await Promise.all(ups.slice(i,i+15).map(r=>{
+            const b=build(r);const u={};
+            Object.keys(b).forEach(k=>{if(k!=='barcode'&&b[k]!==null&&b[k]!==undefined&&b[k]!=='')u[k]=b[k];});
+            return sb.from('barrels').update(u).eq('id',r.existingId);
+          }));
+          const bad=res.find(x=>x.error);if(bad)throw new Error('Update failed: '+bad.error.message);
+          updated+=res.length;
+        }
+      }
+      setResult({ok:true,added,updated,skipped:dup==='skip'?stats.existing:0});
+      showToast('✓ Import finished');onDone();
+    }catch(err){setResult({ok:false,msg:err.message});showToast(err.message,'#ef4444');onDone();}
+    setBusy(false);
+  };
+
+  return(
+    <div style={{maxWidth:900}}>
+      <div style={{marginBottom:24}}><div style={{fontSize:12,color:'#c4821f',textTransform:'uppercase',letterSpacing:'.12em',marginBottom:4}}>Admin</div><h1 style={{fontFamily:"'Playfair Display',serif",fontSize:28,color:'#f0e6d3'}}>Import from Excel</h1>
+        <div style={{fontSize:13,color:'#8b7355',marginTop:6}}>Upload your current spreadsheet (.xlsx, .xls or .csv). You'll match your column headings to the app's fields and see a preview before anything is saved.</div></div>
+      <div className="card" style={{marginBottom:18}}>
+        <input type="file" accept=".xlsx,.xls,.csv" onChange={onFile} style={{color:'#a09080'}}/>
+        {fileName&&<div style={{fontSize:12,color:'#6b5d4f',marginTop:8}}>{fileName} · {Math.max(0,rows.length-hdrRow)} data rows</div>}
+        {wb&&<div style={{display:'flex',gap:14,marginTop:12,flexWrap:'wrap'}}>
+          {wb.SheetNames.length>1&&<div><label style={lS}>Sheet</label><select style={{...sS,width:'auto'}} value={sheet} onChange={e=>{setSheet(e.target.value);loadSheet(wb,e.target.value,hdrRow);}}>{wb.SheetNames.map(n=><option key={n}>{n}</option>)}</select></div>}
+          <div><label style={lS}>Heading row</label><input type="number" min="1" style={{...iS,width:90}} value={hdrRow} onChange={e=>{const v=Math.max(1,parseInt(e.target.value,10)||1);setHdrRow(v);const a=rows[v-1]||[];setMap(impAutoMap(a.map(x=>String(x))));}}/></div>
+        </div>}
+      </div>
+      {rows.length>0&&<>
+        <div className="card" style={{marginBottom:18}}>
+          <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:6}}>Match your columns</div>
+          <div style={{fontSize:12,color:'#6b5d4f',marginBottom:12}}>Matched automatically where possible. Set any you don't have to “— not in my file —”.</div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'0 16px'}}>
+            {IMP_FIELDS.map(f=>(
+              <div key={f.k} style={{marginBottom:10}}>
+                <label style={lS}>{f.l}{f.req?' *':''}</label>
+                <select style={sS} value={map[f.k]===''||map[f.k]==null?'':String(map[f.k])} onChange={e=>setMap(m=>({...m,[f.k]:e.target.value===''?'':parseInt(e.target.value,10)}))}>
+                  <option value="">— not in my file —</option>
+                  {headers.map(h=><option key={h.i} value={String(h.i)}>{h.h}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+        {map.barcode===''||map.barcode==null?<div style={{color:'#f97316',fontSize:13}}>Choose which column holds the barcode to continue.</div>:
+        <div className="card">
+          <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:12}}>Preview</div>
+          <div style={{fontSize:14,color:'#f0e6d3',lineHeight:1.8}}>
+            <div>• <b>{toAdd}</b> new barrels will be added</div>
+            {stats.existing>0&&<div>• <b>{stats.existing}</b> barcodes already exist in the system — {dup==='skip'?'they will be skipped':'they will be updated'}</div>}
+            {stats.dupFile>0&&<div style={{color:'#f97316'}}>• {stats.dupFile} repeated barcodes in the file (only the first is used)</div>}
+            {stats.blank>0&&<div style={{color:'#6b5d4f'}}>• {stats.blank} rows without a barcode ignored</div>}
+            {stats.badDates>0&&<div style={{color:'#f97316'}}>• {stats.badDates} dates couldn't be read and will be left blank</div>}
+            {stats.badQa>0&&<div style={{color:'#f97316'}}>• {stats.badQa} QA values outside 1–9 will be left blank</div>}
+          </div>
+          {unkCount>0&&<div style={{marginTop:12,fontSize:13,color:'#a09080'}}>
+            {['brand','barrel_type','distillery','section'].filter(k=>unknown[k].size>0).map(k=><div key={k}>New {({brand:'brands',barrel_type:'barrel types',distillery:'distilleries',section:'sections'})[k]}: <span style={{color:'#f0e6d3'}}>{[...unknown[k]].slice(0,12).join(', ')}{unknown[k].size>12?' …':''}</span></div>)}
+            <label style={{display:'flex',alignItems:'center',gap:8,marginTop:8,cursor:'pointer'}}><input type="checkbox" checked={create} onChange={e=>setCreate(e.target.checked)} style={{accentColor:'#c4821f'}}/> Create these automatically (otherwise those fields are left blank)</label>
+          </div>}
+          {stats.existing>0&&<div style={{marginTop:12}}><label style={lS}>Barcodes already in the system</label><select style={{...sS,width:'auto'}} value={dup} onChange={e=>setDup(e.target.value)}><option value="skip">Skip them</option><option value="update">Update them with values from the file</option></select></div>}
+          {recs.length>0&&<div style={{marginTop:14,overflowX:'auto'}}><table style={{fontSize:12,color:'#a09080',borderCollapse:'collapse'}}><thead><tr>{['Barcode','Brand','Tanker','Brew ID','Filled','QA','Status'].map(h=><th key={h} style={{textAlign:'left',padding:'4px 12px 4px 0',color:'#6b5d4f',fontWeight:600}}>{h}</th>)}</tr></thead>
+            <tbody>{recs.slice(0,5).map(r=><tr key={r.barcode}><td style={{padding:'3px 12px 3px 0',fontFamily:'monospace'}}>{r.barcode}</td><td style={{paddingRight:12}}>{r.brand||'—'}</td><td style={{paddingRight:12}}>{r.tanker_code||'—'}</td><td style={{paddingRight:12}}>{r.brew_id||'—'}</td><td style={{paddingRight:12}}>{r.date_filled||'—'}</td><td style={{paddingRight:12}}>{r.qa_rating||'N/A'}</td><td>{scBadge(r.status)[1]}</td></tr>)}</tbody></table></div>}
+          <button onClick={run} disabled={busy||(toAdd+toUpdate)===0} style={{...bP,marginTop:16,opacity:(busy||(toAdd+toUpdate)===0)?.5:1}}>{busy?'Importing… keep this page open':'Import '+(toAdd+toUpdate)+' barrels'}</button>
+          {result&&result.ok&&<div style={{marginTop:12,color:'#22c55e',fontSize:14}}>✓ Added {result.added}{result.updated?', updated '+result.updated:''}{result.skipped?', skipped '+result.skipped+' already in the system':''}.</div>}
+          {result&&!result.ok&&<div style={{marginTop:12,color:'#ef4444',fontSize:13}}>{result.msg}</div>}
+        </div>}
+      </>}
     </div>
   );
 }
@@ -1040,7 +1279,7 @@ function App(){
   });
   const filtered=enriched.filter(b=>{
     const q=search.toLowerCase();
-    const m=!q||b.barcode?.toLowerCase().includes(q)||b.brands?.name?.toLowerCase().includes(q)||b.brew_id?.toLowerCase().includes(q)||b.tanker_code?.toLowerCase().includes(q)||b.distilleries?.name?.toLowerCase().includes(q);
+    const m=!q||b.barcode?.toLowerCase().includes(q)||b.brands?.name?.toLowerCase().includes(q)||b.brew_id?.toLowerCase().includes(q)||b.tanker_code?.toLowerCase().includes(q)||b.distilleries?.name?.toLowerCase().includes(q)||[b.date_filled,b.date_received,b.distillery_date_filled].some(d=>d&&(d.includes(q)||fmt(d).toLowerCase().includes(q)));
     return m&&(!filters.section||b.sections?.name===filters.section)&&(!filters.type||b.barrel_types?.name===filters.type)&&(!filters.status||b.status===filters.status)&&(!filters.leaky||b.leaky)&&(!filters.late||b._lateFill);
   });
 
@@ -1068,6 +1307,7 @@ function App(){
     {id:'inventory',label:'Inventory',icon:'▦'},
     {id:'batch',label:'Batch Scan',icon:'◉',badge:'SCAN'},
     {id:'batchedit',label:'Batch Edit',icon:'✎'},
+    ...(isAdmin?[{id:'import',label:'Import Excel',icon:'⇪'}]:[]),
     ...(canPrint?[{id:'labels',label:'Print Labels',icon:'▤'}]:[]),
     {id:'locations',label:'Locations',icon:'◈'},
     {id:'reports',label:'Reports',icon:'◎'},
@@ -1115,7 +1355,7 @@ function App(){
               <StatCard label="Leaking" value={leakers} accent="#ef4444" sub="Needs attention"/>
               <StatCard label="For Dump" value={dumps} accent="#6b5d4f" sub="QA rated 1"/>
               <StatCard label="Late Fill PI" value={lateFills} accent="#f97316" sub={`Received→Filled >${threshold}d`}/>
-              <StatCard label="Avg QA" value={`${avgQa}/8`} accent="#8b7355" sub="Rated barrels"/>
+              <StatCard label="Avg QA" value={`${avgQa}/9`} accent="#8b7355" sub="Rated barrels"/>
             </div>
             {lateFills>0&&(
               <div style={{background:'rgba(249,115,22,.06)',border:'1px solid rgba(249,115,22,.2)',borderRadius:12,padding:20,marginBottom:20}}>
@@ -1167,21 +1407,21 @@ function App(){
               </div>
             </div>
             <div style={{display:'flex',gap:10,marginBottom:20,flexWrap:'wrap'}}>
-              <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search barcode, brand, brew ID…" style={{flex:1,minWidth:200,...iS}}/>
+              <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search barcode, tanker code, brew ID, fill date, brand…" style={{flex:1,minWidth:200,...iS}}/>
               <select value={filters.section} onChange={e=>setFilters(f=>({...f,section:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Sections</option>{sections.map(s=><option key={s.id}>{s.name}</option>)}</select>
               <select value={filters.type} onChange={e=>setFilters(f=>({...f,type:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Types</option>{types.map(t=><option key={t.id}>{t.name}</option>)}</select>
               <select value={filters.status} onChange={e=>setFilters(f=>({...f,status:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Statuses</option><option value="received">Awaiting Fill</option><option value="active">Active</option><option value="flagged">Flagged</option><option value="dump">Dump</option><option value="emptied">Extracted</option></select>
               <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',color:'#a09080',fontSize:13}}><input type="checkbox" checked={filters.leaky} onChange={e=>setFilters(f=>({...f,leaky:e.target.checked}))} style={{accentColor:'#ef4444'}}/> Leakers</label>
               <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',color:'#f97316',fontSize:13}}><input type="checkbox" checked={filters.late} onChange={e=>setFilters(f=>({...f,late:e.target.checked}))} style={{accentColor:'#f97316'}}/> Late Fill PI</label>
             </div>
-            <div style={{background:'rgba(255,255,255,.02)',border:'1px solid rgba(255,255,255,.07)',borderRadius:12,overflow:'hidden'}}>
-              <div style={{display:'grid',gridTemplateColumns:'28px 100px 1fr 100px 110px 80px 80px 80px 130px',gap:8,padding:'10px 18px',borderBottom:'1px solid rgba(255,255,255,.08)',background:'rgba(255,255,255,.03)'}}>
+            <div style={{background:'rgba(255,255,255,.02)',border:'1px solid rgba(255,255,255,.07)',borderRadius:12,overflowX:'auto'}}>
+              <div style={{display:'grid',gridTemplateColumns:'28px 100px 1fr 90px 100px 110px 80px 80px 80px 60px 130px',minWidth:1130,gap:8,padding:'10px 18px',borderBottom:'1px solid rgba(255,255,255,.08)',background:'rgba(255,255,255,.03)'}}>
                 <input type="checkbox" checked={filtered.length>0&&filtered.every(b=>sel.has(b.id))} onChange={e=>setSel(e.target.checked?new Set(filtered.map(b=>b.id)):new Set())} title="Select all matching" style={{accentColor:'#c4821f'}}/>
-                {['Barcode','Brand / Type','Location','Distillery','Received','Flags','QA','Status'].map(h=><div key={h} style={{fontSize:10,color:'#6b5d4f',textTransform:'uppercase',letterSpacing:'.1em'}}>{h}</div>)}
+                {['Barcode','Brand / Type','Tanker','Location','Distillery','Received','Filled','Flags','QA','Status'].map(h=><div key={h} style={{fontSize:10,color:'#6b5d4f',textTransform:'uppercase',letterSpacing:'.1em'}}>{h}</div>)}
               </div>
               {filtered.length===0&&<div style={{padding:32,textAlign:'center',color:'#4a3f35'}}>No barrels match your filters.</div>}
               {filtered.slice(0,showN).map(b=>(
-                <div key={b.id} style={{display:'grid',gridTemplateColumns:'28px 100px 1fr 100px 110px 80px 80px 80px 130px',gap:8,alignItems:'center',padding:'13px 18px',borderBottom:'1px solid rgba(255,255,255,.05)'}}
+                <div key={b.id} style={{display:'grid',gridTemplateColumns:'28px 100px 1fr 90px 100px 110px 80px 80px 80px 60px 130px',minWidth:1130,gap:8,alignItems:'center',padding:'13px 18px',borderBottom:'1px solid rgba(255,255,255,.05)'}}
                   onMouseEnter={e=>e.currentTarget.style.background='rgba(255,255,255,.04)'}
                   onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
                   <input type="checkbox" checked={sel.has(b.id)} onChange={e=>setSel(p=>{const n=new Set(p);if(e.target.checked)n.add(b.id);else n.delete(b.id);return n;})} style={{accentColor:'#c4821f'}}/>
@@ -1190,16 +1430,18 @@ function App(){
                     <div style={{fontFamily:"'Playfair Display',serif",fontSize:13,color:'#f0e6d3'}}>{b.brands?.name||'—'}</div>
                     <div style={{fontSize:11,color:'#6b5d4f'}}>{b.brew_id||'—'} · {b.barrel_types?.name||'—'}</div>
                   </div>
+                  <div onClick={()=>{setModalBarrel(b);setIsNew(false);}} style={{fontSize:12,color:'#c8b89a',cursor:'pointer',fontFamily:'monospace'}}>{b.tanker_code||'—'}</div>
                   <div onClick={()=>{setModalBarrel(b);setIsNew(false);}} style={{fontSize:12,color:'#a09080',cursor:'pointer'}}>{b.sections?.name||'—'} R{b.row_number||'?'}</div>
                   <div onClick={()=>{setModalBarrel(b);setIsNew(false);}} style={{fontSize:11,color:'#6b5d4f',cursor:'pointer'}}>{b.distilleries?.name||'—'}</div>
                   <div style={{fontSize:11,color:b.date_received?'#a09080':'#4a3f35'}}>{b.date_received?fmt(b.date_received):'—'}</div>
+                  <div style={{fontSize:11,color:b.date_filled?'#a09080':'#4a3f35'}}>{b.date_filled?fmt(b.date_filled):'—'}</div>
                   <div style={{display:'flex',gap:3,flexWrap:'wrap'}}>
                     {b.leaky&&<Badge label="LEAK" color="#ef4444"/>}
                     {!b.wet&&<Badge label="DRY" color="#8b7355"/>}
                     {b._lateFill&&<Badge label={`+${b._lateDays}d`} color="#f97316"/>}
                   </div>
                   <div style={{display:'flex',alignItems:'center',gap:5}}>
-                    {b.qa_rating&&<><div style={{width:8,height:8,borderRadius:'50%',background:QAC[b.qa_rating]}}/><span style={{fontSize:13,color:'#f0e6d3',fontWeight:600}}>{b.qa_rating}/8</span></>}
+                    {b.qa_rating&&<><div style={{width:8,height:8,borderRadius:'50%',background:QAC[b.qa_rating]}}/><span style={{fontSize:13,color:'#f0e6d3',fontWeight:600}}>{b.qa_rating}/9</span></>}
                     {!b.qa_rating&&<span style={{fontSize:11,color:'#4a3f35'}}>—</span>}
                   </div>
                   <QuickStatus barrel={b} onChanged={loadAll}/>
@@ -1219,6 +1461,7 @@ function App(){
         {page==='batch'&&<BatchPage user={user} barrels={barrels} brands={brands} types={types} dists={dists} sections={sections} threshold={threshold} onDone={loadAll} showToast={showToast}/>}
 
         {page==='batchedit'&&<BatchEditPage barrels={enriched} showToast={showToast} onEdit={(ids,done)=>setBulk({ids,done})}/>}
+        {page==='import'&&isAdmin&&<ImportPage user={user} barrels={barrels} brands={brands} types={types} dists={dists} sections={sections} threshold={threshold} onDone={loadAll} showToast={showToast}/>}
         {page==='labels'&&canPrint&&<LabelsPage user={user} dists={dists} brands={brands} types={types} barrels={barrels} onDone={loadAll} showToast={showToast}/>}
 
         {page==='locations'&&(
@@ -1269,7 +1512,7 @@ function App(){
                   {label:'Late Fill Rate',value:total>0?`${Math.round(lateFills/total*100)}%`:'—',sub:`${lateFills} of ${total} barrels`,color:'#f97316'},
                   {label:'Leaker Rate',value:total>0?`${Math.round(leakers/total*100)}%`:'—',sub:`${leakers} leaking`,color:'#ef4444'},
                   {label:'Extraction Rate',value:total>0?`${Math.round(emptied/total*100)}%`:'—',sub:`${emptied} extracted`,color:'#8b5cf6'},
-                  {label:'Avg QA Score',value:`${avgQa}/8`,sub:'Rated barrels',color:'#22c55e'},
+                  {label:'Avg QA Score',value:`${avgQa}/9`,sub:'Rated barrels',color:'#22c55e'},
                 ].map(k=>(
                   <div key={k.label} style={{textAlign:'center'}}>
                     <div style={{fontSize:26,fontFamily:"'Playfair Display',serif",color:k.color,fontWeight:700}}>{k.value}</div>
@@ -1311,7 +1554,7 @@ function App(){
               </div>
               <div className="card">
                 <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>QA Distribution</div>
-                {[8,7,6,5,4,3,2,1].map(n=>{const c=enriched.filter(b=>b.qa_rating===n).length;return(
+                {[9,8,7,6,5,4,3,2,1].map(n=>{const c=enriched.filter(b=>b.qa_rating===n).length;return(
                   <div key={n} style={{marginBottom:8}}>
                     <div style={{display:'flex',justifyContent:'space-between',marginBottom:3}}><span style={{fontSize:12,color:QAC[n]}}>QA {n} — {QAL[n]}</span><span style={{fontSize:12,color:'#6b5d4f'}}>{c}</span></div>
                     <div style={{height:5,background:'rgba(255,255,255,.06)',borderRadius:3}}><div style={{height:'100%',width:`${total>0?c/total*100:0}%`,background:QAC[n],borderRadius:3}}/></div>
