@@ -919,6 +919,29 @@ function DistCode({d,setDists,showToast}){
   return <input value={v} onChange={e=>setV(e.target.value)} onBlur={save} onKeyDown={e=>{if(e.key==='Enter')e.target.blur();}} placeholder="Code" maxLength={6} style={{...iS,width:90,fontFamily:'monospace',textTransform:'uppercase',padding:'6px 10px'}}/>;
 }
 
+function TeamTab({showToast}){
+  const [rows,setRows]=useState(null);
+  useEffect(()=>{sb.from('profiles').select('*').then(({data,error})=>{if(error)showToast(error.message,'#ef4444');setRows(data||[]);});},[]);
+  const toggle=async(p,v)=>{
+    const{error}=await sb.from('profiles').update({can_print_labels:v}).eq('id',p.id);
+    if(error){showToast('Could not save: '+error.message,'#ef4444');return;}
+    setRows(r=>r.map(x=>x.id===p.id?{...x,can_print_labels:v}:x));showToast('Saved');
+  };
+  if(!rows)return <div style={{color:'#8b7355'}}>Loading…</div>;
+  return(
+    <div className="card" style={{maxWidth:640}}>
+      <div style={{fontSize:12,color:'#8b7355',marginBottom:12}}>Tick “Can print labels” to let someone create and print barrel labels without making them an admin.</div>
+      {rows.map(p=>(
+        <div key={p.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'10px 0',borderBottom:'1px solid rgba(255,255,255,.05)',gap:10}}>
+          <div><div style={{color:'#f0e6d3',fontSize:14}}>{p.full_name||p.email||p.id.slice(0,8)}</div><div style={{fontSize:11,color:'#6b5d4f'}}>{p.email||''}</div></div>
+          {p.role==='admin'?<span style={{fontSize:12,color:'#c4821f'}}>Admin (always can)</span>:
+            <label style={{display:'flex',alignItems:'center',gap:6,color:'#a09080',fontSize:13,cursor:'pointer'}}><input type="checkbox" checked={!!p.can_print_labels} onChange={e=>toggle(p,e.target.checked)} style={{accentColor:'#c4821f'}}/> Can print labels</label>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function SettingsPage({threshold,setThreshold,brands,setBrands,types,setTypes,dists,setDists,sections,setSections,showToast}){
   const [tab,setTab]=useState('general');
   const [newThresh,setNewThresh]=useState(String(threshold));
@@ -927,7 +950,7 @@ function SettingsPage({threshold,setThreshold,brands,setBrands,types,setTypes,di
   const saveThreshold=async()=>{await sb.from('settings').upsert({key:'late_fill_threshold_days',value:newThresh,updated_at:new Date().toISOString()});setThreshold(parseInt(newThresh));showToast('Threshold updated');};
   const addBrand=async()=>{if(!newName||!newCode)return;const{data}=await sb.from('brands').insert([{name:newName,code:newCode.toUpperCase()}]).select().single();if(data){setBrands(p=>[...p,data]);setNewName('');setNewCode('');showToast('Brand added');}};
   const addSimple=async(table,setter,name)=>{if(!name.trim())return null;const{data}=await sb.from(table).insert([{name:name.trim()}]).select().single();if(data){setter(p=>[...p,data]);showToast('Added');}return data;};
-  const tabs=[{id:'general',label:'General'},{id:'brands',label:'Brands'},{id:'types',label:'Barrel Types'},{id:'distilleries',label:'Distilleries'},{id:'sections',label:'Sections'}];
+  const tabs=[{id:'general',label:'General'},{id:'brands',label:'Brands'},{id:'types',label:'Barrel Types'},{id:'distilleries',label:'Distilleries'},{id:'sections',label:'Sections'},{id:'team',label:'Team'}];
   return(
     <div>
       <div style={{marginBottom:28}}><div style={{fontSize:12,color:'#c4821f',textTransform:'uppercase',letterSpacing:'.12em',marginBottom:4}}>Admin</div><h1 style={{fontFamily:"'Playfair Display',serif",fontSize:28,color:'#f0e6d3'}}>Settings</h1></div>
@@ -948,6 +971,7 @@ function SettingsPage({threshold,setThreshold,brands,setBrands,types,setTypes,di
       </div>)}
       {tab==='types'&&(<div style={{maxWidth:400}}><div className="card" style={{marginBottom:14}}><div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:12}}>Add Type</div><div style={{display:'flex',gap:10}}><input style={{...iS,flex:1}} value={newType} onChange={e=>setNewType(e.target.value)} placeholder="e.g. Port Wine"/><button onClick={async()=>{if(await addSimple('barrel_types',setTypes,newType))setNewType('');}} style={bP}>+</button></div></div><div className="card">{types.map(t=><div key={t.id} style={{padding:'8px 0',borderBottom:'1px solid rgba(255,255,255,.05)',color:'#f0e6d3',fontSize:14}}>{t.name}</div>)}</div></div>)}
       {tab==='distilleries'&&(<div style={{maxWidth:520}}><div className="card" style={{marginBottom:14}}><div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:12}}>Add Distillery</div><div style={{display:'flex',gap:10}}><input style={{...iS,flex:1}} value={newDist} onChange={e=>setNewDist(e.target.value)} placeholder="e.g. Bardstown Bourbon"/><button onClick={async()=>{if(await addSimple('distilleries',setDists,newDist))setNewDist('');}} style={bP}>+</button></div></div><div className="card"><div style={{fontSize:12,color:'#8b7355',marginBottom:8}}>Barcode code = the letters after the number on labels (e.g. WT, BT).</div>{dists.map(d=><div key={d.id} style={{padding:'8px 0',borderBottom:'1px solid rgba(255,255,255,.05)',color:'#f0e6d3',fontSize:14,display:'flex',justifyContent:'space-between',alignItems:'center',gap:10}}><span>{d.name}</span><DistCode d={d} setDists={setDists} showToast={showToast}/></div>)}</div></div>)}
+      {tab==='team'&&<TeamTab showToast={showToast}/>}
       {tab==='sections'&&(<div style={{maxWidth:400}}><div className="card" style={{marginBottom:14}}><div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:12}}>Add Section</div><div style={{display:'flex',gap:10}}><input style={{...iS,flex:1}} value={newSec} onChange={e=>setNewSec(e.target.value)} placeholder="e.g. C1N"/><button onClick={async()=>{if(await addSimple('sections',setSections,newSec))setNewSec('');}} style={bP}>+</button></div></div><div className="card">{sections.map(s=><div key={s.id} style={{padding:'8px 0',borderBottom:'1px solid rgba(255,255,255,.05)',color:'#f0e6d3',fontSize:14}}>{s.name}</div>)}</div></div>)}
     </div>
   );
@@ -1009,6 +1033,7 @@ function App(){
   if(!user)return <LoginScreen/>;
 
   const isAdmin=profile?.role==='admin';
+  const canPrint=isAdmin||!!profile?.can_print_labels;
   const enriched=barrels.map(b=>{
     const lf=calcLateFill(b.date_received,b.date_filled,threshold);
     return{...b,_lateFill:lf.isLate,_lateDays:lf.days};
@@ -1043,7 +1068,7 @@ function App(){
     {id:'inventory',label:'Inventory',icon:'▦'},
     {id:'batch',label:'Batch Scan',icon:'◉',badge:'SCAN'},
     {id:'batchedit',label:'Batch Edit',icon:'✎'},
-    ...(isAdmin?[{id:'labels',label:'Print Labels',icon:'▤'}]:[]),
+    ...(canPrint?[{id:'labels',label:'Print Labels',icon:'▤'}]:[]),
     {id:'locations',label:'Locations',icon:'◈'},
     {id:'reports',label:'Reports',icon:'◎'},
     ...(isAdmin?[{id:'settings',label:'Settings',icon:'⚙'}]:[]),
@@ -1194,7 +1219,7 @@ function App(){
         {page==='batch'&&<BatchPage user={user} barrels={barrels} brands={brands} types={types} dists={dists} sections={sections} threshold={threshold} onDone={loadAll} showToast={showToast}/>}
 
         {page==='batchedit'&&<BatchEditPage barrels={enriched} showToast={showToast} onEdit={(ids,done)=>setBulk({ids,done})}/>}
-        {page==='labels'&&isAdmin&&<LabelsPage user={user} dists={dists} brands={brands} types={types} barrels={barrels} onDone={loadAll} showToast={showToast}/>}
+        {page==='labels'&&canPrint&&<LabelsPage user={user} dists={dists} brands={brands} types={types} barrels={barrels} onDone={loadAll} showToast={showToast}/>}
 
         {page==='locations'&&(
           <div>
