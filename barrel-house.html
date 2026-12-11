@@ -225,7 +225,7 @@ function QuickStatus({barrel,onChanged}){
 function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,threshold}){
   const isEdit=!!barrel?.id;
   const [f,setF]=useState({
-    barcode:'',brand_id:'',tanker_code:'',brew_id:'',
+    barcode:'',brand_id:'',tanker_code:'',brew_id:'',po_number:'',
     section_id:'',row_number:'',stack:'',level:'',
     wet:true,leaky:false,barrel_type_id:'',distillery_id:'',
     distillery_date_filled:'',date_received:'',date_filled:'',
@@ -264,7 +264,7 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
     setBusy(true);setErr('');
     const payload={
       barcode:f.barcode.trim(),
-      brand_id:f.brand_id||null,tanker_code:f.tanker_code||null,brew_id:f.brew_id||null,
+      brand_id:f.brand_id||null,tanker_code:f.tanker_code||null,brew_id:f.brew_id||null,po_number:f.po_number||null,
       section_id:f.section_id||null,row_number:f.row_number||null,stack:f.stack||null,level:f.level||null,
       wet:f.wet,leaky:f.leaky,
       barrel_type_id:f.barrel_type_id||null,distillery_id:f.distillery_id||null,
@@ -354,6 +354,7 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
           {fg("Barrel Type",<select style={sS} value={f.barrel_type_id} onChange={e=>set('barrel_type_id',e.target.value)}><option value="">— Select —</option>{types.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select>)}
           {fg("Tanker Code",<input style={iS} value={f.tanker_code} onChange={e=>set('tanker_code',e.target.value)} placeholder="e.g. TK-22A"/>)}
           {fg("Brew ID",<input style={iS} value={f.brew_id} onChange={e=>set('brew_id',e.target.value)} placeholder="e.g. BR-441"/>)}
+          {fg("PO Number",<input style={iS} value={f.po_number||''} onChange={e=>set('po_number',e.target.value)} placeholder="Purchase order #"/>)}
           {fg("Source Distillery",<select style={sS} value={f.distillery_id} onChange={e=>set('distillery_id',e.target.value)}><option value="">— Select —</option>{dists.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select>)}
         </div>
 
@@ -461,7 +462,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
   const [scanned,setScanned]=useState([]);
   const [cur,setCur]=useState('');
   const [shared,setShared]=useState({
-    brand_id:'',tanker_code:'',brew_id:'',
+    brand_id:'',tanker_code:'',brew_id:'',po_number:'',
     section_id:'',row_number:'',stack:'',level:'',
     wet:true,leaky:false,barrel_type_id:'',distillery_id:'',
     distillery_date_filled:'',date_received:'',date_filled:'',
@@ -489,7 +490,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
     if(mode==='add'){
       const rows=okItems.filter(s=>!s.id).map(s=>({
         barcode:s.barcode,brand_id:shared.brand_id||null,
-        tanker_code:shared.tanker_code||null,brew_id:shared.brew_id||null,
+        tanker_code:shared.tanker_code||null,brew_id:shared.brew_id||null,po_number:shared.po_number||null,
         section_id:shared.section_id||null,row_number:shared.row_number||null,
         stack:shared.stack||null,level:shared.level||null,
         wet:shared.wet,leaky:shared.leaky,
@@ -512,7 +513,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
       // pre-labeled barrels waiting to be filled: update, keep their received date
       const existing=okItems.filter(s=>s.id);
       for(const s of existing){
-        const keep=['brand_id','tanker_code','brew_id','section_id','row_number','stack','level','barrel_type_id','distillery_id','distillery_date_filled','date_received','date_filled'];
+        const keep=['brand_id','tanker_code','brew_id','po_number','section_id','row_number','stack','level','barrel_type_id','distillery_id','distillery_date_filled','date_received','date_filled'];
         const upd={wet:shared.wet,leaky:shared.leaky,qa_rating:shared.qa_rating,status:isDumpQa(shared.qa_rating)?'dump':shared.leaky?'flagged':'active'};
         keep.forEach(k=>{if(shared[k])upd[k]=shared[k];});
         const cur=barrels.find(b=>b.id===s.id)||{};
@@ -587,6 +588,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
               {fg("Barrel Type",<select style={sS} value={shared.barrel_type_id} onChange={e=>setSF('barrel_type_id',e.target.value)}><option value="">— Select —</option>{types.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select>)}
               {fg("Tanker Code",<input style={iS} value={shared.tanker_code} onChange={e=>setSF('tanker_code',e.target.value)} placeholder="e.g. TK-22A"/>)}
               {fg("Brew ID",<input style={iS} value={shared.brew_id} onChange={e=>setSF('brew_id',e.target.value)} placeholder="e.g. BR-441"/>)}
+              {fg("PO Number",<input style={iS} value={shared.po_number||''} onChange={e=>setSF('po_number',e.target.value)} placeholder="Purchase order #"/>)}
               {fg("Distillery",<select style={sS} value={shared.distillery_id} onChange={e=>setSF('distillery_id',e.target.value)}><option value="">— Select —</option>{dists.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select>)}
             </div>
           </div>
@@ -676,6 +678,7 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
   const [padStr,setPadStr]=useState('');
   const [brandId,setBrandId]=useState('');
   const [typeId,setTypeId]=useState('');
+  const [po,setPo]=useState('');
   const [recv,setRecv]=useState(today);
   const [busy,setBusy]=useState(false);
   const [last,setLast]=useState(null);
@@ -700,17 +703,17 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
   const sheets=Math.ceil((items.length+(parseInt(skip,10)||0))/10);
   const skipN=Math.max(0,Math.min(9,parseInt(skip,10)||0));
   const dl=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();};
-  const mkItems=(codes,nameFor)=>[...Array(skipN).fill(null),...codes.map(c=>({barcode:c,top:nameFor(c),bottom:'Barrel House'}))];
+  const mkItems=(codes,nameFor,bottom)=>[...Array(skipN).fill(null),...codes.map(c=>({barcode:c,top:nameFor(c),bottom:bottom(c)}))];
 
   const generate=async()=>{
     if(!ready||busy)return;
     setBusy(true);
-    const rows=items.map(bc=>({barcode:bc,distillery_id:distId,date_received:recv||today,status:'received',brand_id:brandId||null,barrel_type_id:typeId||null,wet:true,leaky:false,qa_rating:null,created_by:user.id}));
+    const rows=items.map(bc=>({barcode:bc,distillery_id:distId,date_received:recv||today,status:'received',brand_id:brandId||null,barrel_type_id:typeId||null,po_number:po.trim()||null,wet:true,leaky:false,qa_rating:null,created_by:user.id}));
     for(let i=0;i<rows.length;i+=200){
       const{error}=await sb.from('barrels').insert(rows.slice(i,i+200));
       if(error){showToast('Stopped: '+error.message,'#ef4444');setBusy(false);onDone();return;}
     }
-    const blob=buildLabelPDF(mkItems(items,()=>d.name),offN);
+    const blob=buildLabelPDF(mkItems(items,()=>d.name,()=>po.trim()?'PO '+po.trim():'Barrel House'),offN);
     dl(blob,'labels_'+items[0]+'_to_'+items[items.length-1]+'.pdf');
     setLast({blob,name:'labels_'+items[0]+'_to_'+items[items.length-1]+'.pdf',first:items[0],lastCode:items[items.length-1],count:items.length});
     setStartStr('');setBusy(false);onDone();
@@ -720,7 +723,7 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
     const codes=reprint.split(/[\s,;]+/).filter(Boolean).map(s=>s.toUpperCase());
     if(!codes.length){showToast('Enter at least one barcode','#ef4444');return;}
     const byCode={};barrels.forEach(b=>{byCode[(b.barcode||'').toUpperCase()]=b;});
-    dl(buildLabelPDF(mkItems(codes,c=>byCode[c]?.distilleries?.name||''),offN),'labels_reprint.pdf');
+    dl(buildLabelPDF(mkItems(codes,c=>byCode[c]?.distilleries?.name||'',c=>byCode[c]?.po_number?'PO '+byCode[c].po_number:'Barrel House'),offN),'labels_reprint.pdf');
   };
   const fg=(l,ch,h)=><div style={{marginBottom:14}}><label style={lS}>{l}</label>{ch}{h&&<div style={{fontSize:11,color:'#4a3f35',marginTop:4}}>{h}</div>}</div>;
   return(
@@ -736,6 +739,7 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
           {fg('Digits (zero-padded)',<input style={iS} type="number" min="1" max="12" value={padStr} onChange={e=>setPadStr(e.target.value)} placeholder={String(padAuto)}/>,'Blank = match existing barcodes ('+padAuto+')')}
           {fg('Date received',<input style={iS} type="date" value={recv} onChange={e=>setRecv(e.target.value)}/>)}
           {fg('Skip first N positions on sheet',<input style={iS} type="number" min="0" max="9" value={skip} onChange={e=>setSkip(e.target.value)}/>,'For a partly used sheet')}
+          {fg('PO Number (optional)',<input style={iS} value={po} onChange={e=>setPo(e.target.value)} placeholder="Purchase order #"/>,'Saved on each barrel and printed small on the label')}
           {fg('Brand (optional)',<select style={sS} value={brandId} onChange={e=>setBrandId(e.target.value)}><option value="">—</option>{brands.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>)}
           {fg('Barrel type (optional)',<select style={sS} value={typeId} onChange={e=>setTypeId(e.target.value)}><option value="">—</option>{types.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>)}
         </div>
@@ -769,7 +773,7 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
 
 // ── Batch Edit ────────────────────────────────────────────────
 function BulkEditModal({ids,barrels,user,brands,types,dists,sections,threshold,onClose,onDone,showToast}){
-  const blank={status:'',brand_id:'',barrel_type_id:'',distillery_id:'',tanker_code:'',brew_id:'',section_id:'',row_number:'',stack:'',level:'',wet:'',leaky:'',date_received:'',date_filled:'',qa_rating:'',qa_note:''};
+  const blank={status:'',brand_id:'',barrel_type_id:'',distillery_id:'',tanker_code:'',brew_id:'',po_number:'',section_id:'',row_number:'',stack:'',level:'',wet:'',leaky:'',date_received:'',date_filled:'',qa_rating:'',qa_note:''};
   const [f,setF]=useState(blank);
   const [confirm,setConfirm]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -780,7 +784,7 @@ function BulkEditModal({ids,barrels,user,brands,types,dists,sections,threshold,o
   const today=new Date().toISOString().split('T')[0];
   const build=()=>{
     const u={};
-    ['brand_id','barrel_type_id','distillery_id','tanker_code','brew_id','section_id','row_number','stack','level','date_received','date_filled'].forEach(k=>{if(f[k]!=='')u[k]=f[k];});
+    ['brand_id','barrel_type_id','distillery_id','tanker_code','brew_id','po_number','section_id','row_number','stack','level','date_received','date_filled'].forEach(k=>{if(f[k]!=='')u[k]=f[k];});
     if(f.wet!=='')u.wet=f.wet==='yes';
     if(f.leaky!=='')u.leaky=f.leaky==='yes';
     if(f.qa_rating!=='')u.qa_rating=parseInt(f.qa_rating,10);
@@ -843,6 +847,7 @@ function BulkEditModal({ids,barrels,user,brands,types,dists,sections,threshold,o
           {sel('Distillery','distillery_id',dists.map(x=>({v:x.id,l:x.name})))}
           {txt('Tanker code','tanker_code')}
           {txt('Brew ID','brew_id')}
+          {txt('PO Number','po_number')}
           {sel('Section','section_id',sections.map(x=>({v:x.id,l:x.name})))}
           {txt('Row','row_number')}
           {txt('Stack','stack')}
@@ -954,6 +959,7 @@ const IMP_FIELDS=[
   {k:'brand',l:'Brand',syn:['brand','brand id','brand name']},
   {k:'tanker_code',l:'Tanker code',syn:['tanker','tanker code','tanker #']},
   {k:'brew_id',l:'Brew ID',syn:['brew','brew id','brew #']},
+  {k:'po_number',l:'PO Number',syn:['po','po number','po #','po no','purchase order','purchase order number','purchase order #']},
   {k:'section',l:'Section / warehouse area',syn:['section','warehouse','area','location']},
   {k:'row_number',l:'Row',syn:['row','aisle','row number']},
   {k:'stack',l:'Stack',syn:['stack']},
@@ -1060,7 +1066,7 @@ function ImportPage({user,barrels,brands,types,dists,sections,threshold,onDone,s
       seen.add(key);
       const rec={barcode};
       ['brand','barrel_type','distillery','section'].forEach(k=>{const n=txt(r,k);rec[k]=n;if(n&&!L[k][impNorm(n)])unknown[k].add(n);});
-      ['tanker_code','brew_id','row_number','stack','level','notes'].forEach(k=>{rec[k]=txt(r,k);});
+      ['tanker_code','brew_id','po_number','row_number','stack','level','notes'].forEach(k=>{rec[k]=txt(r,k);});
       ['distillery_date_filled','date_received','date_filled','date_emptied'].forEach(k=>{const d=impDate(cell(r,k));rec[k]=d.v;if(d.bad)stats.badDates++;});
       const q=cell(r,'qa_rating');
       if(q===''||q==null)rec.qa_rating=null;else{const n=Math.round(parseFloat(q));if(n>=1&&n<=9)rec.qa_rating=n;else{rec.qa_rating=null;stats.badQa++;}}
@@ -1094,7 +1100,7 @@ function ImportPage({user,barrels,brands,types,dists,sections,threshold,onDone,s
       const build=rec=>{
         const lf=calcLateFill(rec.date_received,rec.date_filled,threshold);
         return{barcode:rec.barcode,brand_id:pick('brand',rec.brand),barrel_type_id:pick('barrel_type',rec.barrel_type),distillery_id:pick('distillery',rec.distillery),section_id:pick('section',rec.section),
-          tanker_code:rec.tanker_code||null,brew_id:rec.brew_id||null,row_number:rec.row_number||null,stack:rec.stack||null,level:rec.level||null,
+          tanker_code:rec.tanker_code||null,brew_id:rec.brew_id||null,po_number:rec.po_number||null,row_number:rec.row_number||null,stack:rec.stack||null,level:rec.level||null,
           distillery_date_filled:rec.distillery_date_filled,date_received:rec.date_received,date_filled:rec.date_filled,date_emptied:rec.date_emptied,
           qa_rating:rec.qa_rating,wet:rec.wet,leaky:rec.leaky,status:rec.status,notes:rec.notes||null,pi_late_fill:lf.isLate,pi_late_fill_days:lf.days};
       };
@@ -1279,7 +1285,7 @@ function App(){
   });
   const filtered=enriched.filter(b=>{
     const q=search.toLowerCase();
-    const m=!q||b.barcode?.toLowerCase().includes(q)||b.brands?.name?.toLowerCase().includes(q)||b.brew_id?.toLowerCase().includes(q)||b.tanker_code?.toLowerCase().includes(q)||b.distilleries?.name?.toLowerCase().includes(q)||[b.date_filled,b.date_received,b.distillery_date_filled].some(d=>d&&(d.includes(q)||fmt(d).toLowerCase().includes(q)));
+    const m=!q||b.barcode?.toLowerCase().includes(q)||b.brands?.name?.toLowerCase().includes(q)||b.brew_id?.toLowerCase().includes(q)||b.po_number?.toLowerCase().includes(q)||b.tanker_code?.toLowerCase().includes(q)||b.distilleries?.name?.toLowerCase().includes(q)||[b.date_filled,b.date_received,b.distillery_date_filled].some(d=>d&&(d.includes(q)||fmt(d).toLowerCase().includes(q)));
     return m&&(!filters.section||b.sections?.name===filters.section)&&(!filters.type||b.barrel_types?.name===filters.type)&&(!filters.status||b.status===filters.status)&&(!filters.leaky||b.leaky)&&(!filters.late||b._lateFill);
   });
 
@@ -1295,8 +1301,8 @@ function App(){
   const saveDone=()=>{setModalBarrel(null);loadAll();showToast(isNew?'Barrel added':'Barrel updated');};
 
   const exportCSV=()=>{
-    const h=['Barcode','Brand','Brand Code','Tanker Code','Brew ID','Section','Row','Stack','Level','Wet','Leaky','Type','Distillery','Distillery Fill Date','Date Received','Date Filled','Date Emptied','QA Rating','Status','PI Late Fill','Late Fill Days'];
-    const r=enriched.map(b=>[b.barcode,b.brands?.name,b.brands?.code,b.tanker_code,b.brew_id,b.sections?.name,b.row_number,b.stack,b.level,b.wet?'Yes':'No',b.leaky?'Yes':'No',b.barrel_types?.name,b.distilleries?.name,b.distillery_date_filled,b.date_received,b.date_filled,b.date_emptied||'',b.qa_rating,b.status,b._lateFill?'Yes':'No',b._lateDays]);
+    const h=['Barcode','Brand','Brand Code','Tanker Code','Brew ID','PO Number','Section','Row','Stack','Level','Wet','Leaky','Type','Distillery','Distillery Fill Date','Date Received','Date Filled','Date Emptied','QA Rating','Status','PI Late Fill','Late Fill Days'];
+    const r=enriched.map(b=>[b.barcode,b.brands?.name,b.brands?.code,b.tanker_code,b.brew_id,b.po_number,b.sections?.name,b.row_number,b.stack,b.level,b.wet?'Yes':'No',b.leaky?'Yes':'No',b.barrel_types?.name,b.distilleries?.name,b.distillery_date_filled,b.date_received,b.date_filled,b.date_emptied||'',b.qa_rating,b.status,b._lateFill?'Yes':'No',b._lateDays]);
     const csv=[h,...r].map(x=>x.map(v=>v??'').join(',')).join('\n');
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='barrel_house_inventory.csv';a.click();
     showToast('CSV exported!');
@@ -1407,7 +1413,7 @@ function App(){
               </div>
             </div>
             <div style={{display:'flex',gap:10,marginBottom:20,flexWrap:'wrap'}}>
-              <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search barcode, tanker code, brew ID, fill date, brand…" style={{flex:1,minWidth:200,...iS}}/>
+              <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search barcode, tanker code, PO, brew ID, fill date, brand…" style={{flex:1,minWidth:200,...iS}}/>
               <select value={filters.section} onChange={e=>setFilters(f=>({...f,section:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Sections</option>{sections.map(s=><option key={s.id}>{s.name}</option>)}</select>
               <select value={filters.type} onChange={e=>setFilters(f=>({...f,type:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Types</option>{types.map(t=><option key={t.id}>{t.name}</option>)}</select>
               <select value={filters.status} onChange={e=>setFilters(f=>({...f,status:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Statuses</option><option value="received">Awaiting Fill</option><option value="active">Active</option><option value="flagged">Flagged</option><option value="dump">Dump</option><option value="emptied">Extracted</option></select>
