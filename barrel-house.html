@@ -61,6 +61,7 @@ const calcLateFill=(dateReceived,dateFilled,thresh=14)=>{
   return{isLate:d>thresh,days:d};
 };
 
+const bcKey=x=>String(x==null?'':x).toUpperCase().replace(/[\s\-_.]+/g,'');
 const fmt=d=>d?new Date(d+'T12:00:00').toLocaleDateString():'—';
 const scBadge=s=>({
   received:['#38bdf8','Awaiting Fill'],
@@ -227,7 +228,7 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
   const [f,setF]=useState({
     barcode:'',brand_id:'',tanker_code:'',brew_id:'',po_number:'',
     section_id:'',row_number:'',stack:'',level:'',
-    wet:true,leaky:false,barrel_type_id:'',distillery_id:'',
+    wet:true,leaky:false,is_partial:false,qa_flag:false,barrel_type_id:'',distillery_id:'',
     distillery_date_filled:'',date_received:'',date_filled:'',
     qa_rating:null,notes:'',status:'active',date_emptied:'',
     ...(barrel||{})
@@ -266,7 +267,7 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
       barcode:f.barcode.trim(),
       brand_id:f.brand_id||null,tanker_code:f.tanker_code||null,brew_id:f.brew_id||null,po_number:f.po_number||null,
       section_id:f.section_id||null,row_number:f.row_number||null,stack:f.stack||null,level:f.level||null,
-      wet:f.wet,leaky:f.leaky,
+      wet:f.wet,leaky:f.leaky,is_partial:!!f.is_partial,qa_flag:!!f.qa_flag,
       barrel_type_id:f.barrel_type_id||null,distillery_id:f.distillery_id||null,
       distillery_date_filled:f.distillery_date_filled||null,
       date_received:f.date_received||null,
@@ -408,10 +409,10 @@ function BarrelModal({barrel,onClose,onSaved,user,brands,types,dists,sections,th
           </div>
         </div>
 
-        <div style={{display:'flex',gap:24,marginBottom:16}}>
-          {[['wet','💧 Wet Barrel'],['leaky','🚨 Leaking']].map(([k,l])=>(
+        <div style={{display:'flex',gap:24,marginBottom:16,flexWrap:'wrap'}}>
+          {[['wet','💧 Wet Barrel'],['leaky','🚨 Leaking'],['is_partial','◐ Partial Barrel'],['qa_flag','⚑ QA Issue']].map(([k,l])=>(
             <label key={k} style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer',color:'#a09080',fontSize:14}}>
-              <input type="checkbox" checked={f[k]} onChange={e=>set(k,e.target.checked)} style={{accentColor:'#c4821f',width:16,height:16}}/>{l}
+              <input type="checkbox" checked={!!f[k]} onChange={e=>set(k,e.target.checked)} style={{accentColor:'#c4821f',width:16,height:16}}/>{l}
             </label>
           ))}
         </div>
@@ -464,7 +465,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
   const [shared,setShared]=useState({
     brand_id:'',tanker_code:'',brew_id:'',po_number:'',
     section_id:'',row_number:'',stack:'',level:'',
-    wet:true,leaky:false,barrel_type_id:'',distillery_id:'',
+    wet:true,leaky:false,is_partial:false,qa_flag:false,barrel_type_id:'',distillery_id:'',
     distillery_date_filled:'',date_received:'',date_filled:'',
     qa_rating:null,qa_note:''
   });
@@ -475,13 +476,15 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
   const handleKey=useCallback(async(e)=>{
     if(e.key!=='Enter'||!cur.trim())return;
     const code=cur.trim();setCur('');
-    if(scanned.some(s=>s.barcode===code)){setScanned(p=>[...p,{barcode:code,st:'dup',ts:new Date().toLocaleTimeString()}]);return;}
-    const{data}=await sb.from('barrels').select('id,status').eq('barcode',code).maybeSingle();
+    if(scanned.some(s=>bcKey(s.barcode)===bcKey(code))){setScanned(p=>[...p,{barcode:code,st:'dup',ts:new Date().toLocaleTimeString()}]);return;}
+    const loc=barrels.find(b=>bcKey(b.barcode)===bcKey(code));
+    let data=loc?{id:loc.id,status:loc.status}:null;
+    if(!data){const r=await sb.from('barrels').select('id,status').eq('barcode',code).maybeSingle();data=r.data;}
     const awaiting=!!(data&&data.status==='received');
     const st=data?(mode==='add'?(awaiting?'ok':'exists'):'found'):'ok';
     if(mode==='qa'&&!data)setScanned(p=>[...p,{barcode:code,st:'notfound',ts:new Date().toLocaleTimeString()}]);
     else setScanned(p=>[...p,{barcode:code,st,id:data?.id,awaiting,ts:new Date().toLocaleTimeString()}]);
-  },[cur,scanned,mode]);
+  },[cur,scanned,mode,barrels]);
   const okItems=scanned.filter(s=>s.st==='ok'||(mode==='qa'&&s.st==='found'));
   const lateFill=calcLateFill(shared.date_received,shared.date_filled,threshold);
   const commit=async()=>{
@@ -493,7 +496,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
         tanker_code:shared.tanker_code||null,brew_id:shared.brew_id||null,po_number:shared.po_number||null,
         section_id:shared.section_id||null,row_number:shared.row_number||null,
         stack:shared.stack||null,level:shared.level||null,
-        wet:shared.wet,leaky:shared.leaky,
+        wet:shared.wet,leaky:shared.leaky,is_partial:!!shared.is_partial,qa_flag:!!shared.qa_flag,
         barrel_type_id:shared.barrel_type_id||null,
         distillery_id:shared.distillery_id||null,
         distillery_date_filled:shared.distillery_date_filled||null,
@@ -514,7 +517,7 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
       const existing=okItems.filter(s=>s.id);
       for(const s of existing){
         const keep=['brand_id','tanker_code','brew_id','po_number','section_id','row_number','stack','level','barrel_type_id','distillery_id','distillery_date_filled','date_received','date_filled'];
-        const upd={wet:shared.wet,leaky:shared.leaky,qa_rating:shared.qa_rating,status:isDumpQa(shared.qa_rating)?'dump':shared.leaky?'flagged':'active'};
+        const upd={wet:shared.wet,leaky:shared.leaky,is_partial:!!shared.is_partial,qa_flag:!!shared.qa_flag,qa_rating:shared.qa_rating,status:isDumpQa(shared.qa_rating)?'dump':shared.leaky?'flagged':'active'};
         keep.forEach(k=>{if(shared[k])upd[k]=shared[k];});
         const cur=barrels.find(b=>b.id===s.id)||{};
         const lf=calcLateFill(upd.date_received||cur.date_received,upd.date_filled||cur.date_filled,threshold);
@@ -610,10 +613,10 @@ function BatchPage({user,barrels,brands,types,dists,sections,threshold,onDone,sh
               <div><label style={lS}>Stack</label><input style={iS} value={shared.stack} onChange={e=>setSF('stack',e.target.value)}/></div>
               <div><label style={lS}>Level</label><input style={iS} value={shared.level} onChange={e=>setSF('level',e.target.value)}/></div>
             </div>
-            <div style={{display:'flex',gap:20,marginTop:14}}>
-              {[['wet','💧 Wet'],['leaky','🚨 Leaking']].map(([k,l])=>(
+            <div style={{display:'flex',gap:20,marginTop:14,flexWrap:'wrap'}}>
+              {[['wet','💧 Wet'],['leaky','🚨 Leaking'],['is_partial','◐ Partial barrel'],['qa_flag','⚑ QA issue']].map(([k,l])=>(
                 <label key={k} style={{display:'flex',alignItems:'center',gap:8,cursor:'pointer',color:'#a09080',fontSize:14}}>
-                  <input type="checkbox" checked={shared[k]} onChange={e=>setSF(k,e.target.checked)} style={{accentColor:'#c4821f',width:16,height:16}}/>{l}
+                  <input type="checkbox" checked={!!shared[k]} onChange={e=>setSF(k,e.target.checked)} style={{accentColor:'#c4821f',width:16,height:16}}/>{l}
                 </label>
               ))}
             </div>
@@ -689,7 +692,7 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
 
   // suggest next number + padding from existing barcodes like 104523WT
   let maxNum=0;const lens={};const have=new Set();
-  barrels.forEach(b=>{const bc=(b.barcode||'').toUpperCase();have.add(bc);const m=bc.match(/^(\d+)[A-Z]+$/);if(m){const n=parseInt(m[1],10);if(n>maxNum)maxNum=n;lens[m[1].length]=(lens[m[1].length]||0)+1;}});
+  barrels.forEach(b=>{const bc=bcKey(b.barcode);have.add(bc);const m=bc.match(/^(\d+)[A-Z]+$/);if(m){const n=parseInt(m[1],10);if(n>maxNum)maxNum=n;lens[m[1].length]=(lens[m[1].length]||0)+1;}});
   let padAuto=6,best=0;Object.keys(lens).forEach(k=>{if(lens[k]>best){best=lens[k];padAuto=parseInt(k,10);}});
   const start=startStr!==''?parseInt(startStr,10):maxNum+1;
   const pad=padStr!==''?parseInt(padStr,10):padAuto;
@@ -698,7 +701,7 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
   const n=Math.max(0,Math.min(2000,parseInt(qty,10)||0));
   const items=[];
   if(code&&!isNaN(start)&&!isNaN(pad)){for(let i=0;i<n;i++)items.push(String(start+i).padStart(pad,'0')+code);}
-  const clashes=items.filter(x=>have.has(x));
+  const clashes=items.filter(x=>have.has(bcKey(x)));
   const ready=d&&code&&n>0&&clashes.length===0;
   const sheets=Math.ceil((items.length+(parseInt(skip,10)||0))/10);
   const skipN=Math.max(0,Math.min(9,parseInt(skip,10)||0));
@@ -720,9 +723,9 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
     showToast('✓ '+items.length+' barrels added as Awaiting Fill');
   };
   const doReprint=()=>{
-    const codes=reprint.split(/[\s,;]+/).filter(Boolean).map(s=>s.toUpperCase());
+    const codes=reprint.split(/[\n\r,;]+/).map(x=>x.trim()).filter(Boolean);
     if(!codes.length){showToast('Enter at least one barcode','#ef4444');return;}
-    const byCode={};barrels.forEach(b=>{byCode[(b.barcode||'').toUpperCase()]=b;});
+    const byCode={};barrels.forEach(b=>{byCode[b.barcode]=b;});
     dl(buildLabelPDF(mkItems(codes,c=>byCode[c]?.distilleries?.name||'',c=>byCode[c]?.po_number?'PO '+byCode[c].po_number:'Barrel House'),offN),'labels_reprint.pdf');
   };
   const fg=(l,ch,h)=><div style={{marginBottom:14}}><label style={lS}>{l}</label>{ch}{h&&<div style={{fontSize:11,color:'#4a3f35',marginTop:4}}>{h}</div>}</div>;
@@ -764,7 +767,7 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
       </div>
       <div className="card">
         <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>Reprint existing labels</div>
-        <textarea style={{...iS,minHeight:70,fontFamily:'monospace'}} value={reprint} onChange={e=>setReprint(e.target.value)} placeholder="Type or scan barcodes, separated by spaces or new lines"/>
+        <textarea style={{...iS,minHeight:70,fontFamily:'monospace'}} value={reprint} onChange={e=>setReprint(e.target.value)} placeholder="Type or scan barcodes, one per line"/>
         <button onClick={doReprint} style={{...bG,marginTop:10}}>Download PDF (no changes to the system)</button>
       </div>
     </div>
@@ -773,7 +776,7 @@ function LabelsPage({user,dists,brands,types,barrels,onDone,showToast}){
 
 // ── Batch Edit ────────────────────────────────────────────────
 function BulkEditModal({ids,barrels,user,brands,types,dists,sections,threshold,onClose,onDone,showToast}){
-  const blank={status:'',brand_id:'',barrel_type_id:'',distillery_id:'',tanker_code:'',brew_id:'',po_number:'',section_id:'',row_number:'',stack:'',level:'',wet:'',leaky:'',date_received:'',date_filled:'',qa_rating:'',qa_note:''};
+  const blank={status:'',brand_id:'',barrel_type_id:'',distillery_id:'',tanker_code:'',brew_id:'',po_number:'',section_id:'',row_number:'',stack:'',level:'',wet:'',leaky:'',is_partial:'',qa_flag:'',date_received:'',date_filled:'',qa_rating:'',qa_note:''};
   const [f,setF]=useState(blank);
   const [confirm,setConfirm]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -787,6 +790,8 @@ function BulkEditModal({ids,barrels,user,brands,types,dists,sections,threshold,o
     ['brand_id','barrel_type_id','distillery_id','tanker_code','brew_id','po_number','section_id','row_number','stack','level','date_received','date_filled'].forEach(k=>{if(f[k]!=='')u[k]=f[k];});
     if(f.wet!=='')u.wet=f.wet==='yes';
     if(f.leaky!=='')u.leaky=f.leaky==='yes';
+    if(f.is_partial!=='')u.is_partial=f.is_partial==='yes';
+    if(f.qa_flag!=='')u.qa_flag=f.qa_flag==='yes';
     if(f.qa_rating!=='')u.qa_rating=parseInt(f.qa_rating,10);
     if(f.status)u.status=f.status;
     else if(u.qa_rating!==undefined&&u.qa_rating<=1)u.status='dump';
@@ -854,6 +859,8 @@ function BulkEditModal({ids,barrels,user,brands,types,dists,sections,threshold,o
           {txt('Level','level')}
           {sel('Wet','wet',yn)}
           {sel('Leaky','leaky',yn)}
+          {sel('Partial barrel','is_partial',[{v:'yes',l:'Partial'},{v:'no',l:'Full'}])}
+          {sel('QA issue flag','qa_flag',[{v:'yes',l:'Flag as QA issue'},{v:'no',l:'Clear QA flag'}])}
           {txt('Date received','date_received','date')}
           {txt('Date filled','date_filled','date')}
           {sel('QA rating','qa_rating',[1,2,3,4,5,6,7,8,9].map(n=>({v:String(n),l:n+' — '+QAL[n]})))}
@@ -876,12 +883,12 @@ function BatchEditPage({barrels,onEdit,showToast}){
   const ref=useRef(null);
   useEffect(()=>{if(ref.current)ref.current.focus();},[]);
   const add=(raw)=>{
-    const tokens=raw.split(/[\s,;]+/).filter(Boolean);
+    const tokens=raw.split(/[\n\r\t,;]+/).map(t=>t.trim()).filter(Boolean);
     if(!tokens.length)return;
-    const map={};barrels.forEach(b=>{map[(b.barcode||'').toUpperCase()]=b;});
+    const map={};barrels.forEach(b=>{map[bcKey(b.barcode)]=b;});
     setList(prev=>{
-      const seen=new Set(prev.map(x=>x.code.toUpperCase()));const out=[...prev];
-      tokens.forEach(t=>{const k=t.toUpperCase();if(seen.has(k))return;seen.add(k);const b=map[k];out.unshift({code:t,id:b?b.id:null,b});});
+      const seen=new Set(prev.map(x=>bcKey(x.code)));const out=[...prev];
+      tokens.forEach(t=>{const k=bcKey(t);if(seen.has(k))return;seen.add(k);const b=map[k];out.unshift({code:t,id:b?b.id:null,b});});
       return out;
     });
   };
@@ -895,7 +902,7 @@ function BatchEditPage({barrels,onEdit,showToast}){
         <label style={lS}>Scan barcode (press Enter)</label>
         <input ref={ref} style={{...iS,fontFamily:'monospace',fontSize:16}} value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){add(text);setText('');}}} placeholder="Scan here…"/>
         <details style={{marginTop:12}}><summary style={{cursor:'pointer',color:'#8b7355',fontSize:13}}>Or paste a list of barcodes</summary>
-          <textarea style={{...iS,minHeight:80,fontFamily:'monospace',marginTop:8}} value={paste} onChange={e=>setPaste(e.target.value)} placeholder="One per line, or separated by commas/spaces"/>
+          <textarea style={{...iS,minHeight:80,fontFamily:'monospace',marginTop:8}} value={paste} onChange={e=>setPaste(e.target.value)} placeholder="One per line, or separated by commas"/>
           <button onClick={()=>{add(paste);setPaste('');}} style={{...bG,marginTop:8}}>Add list</button></details>
       </div>
       <div style={{display:'flex',alignItems:'center',gap:12,marginBottom:12,flexWrap:'wrap'}}>
@@ -973,6 +980,8 @@ const IMP_FIELDS=[
   {k:'qa_rating',l:'QA rating (1-9)',syn:['qa','qa rating','rating','score','taste score']},
   {k:'wet',l:'Wet / Dry',syn:['wet','dry','wet/dry','dry/wet']},
   {k:'leaky',l:'Leaky',syn:['leaky','leak','leaker']},
+  {k:'is_partial',l:'Partial barrel (Partial/Full)',syn:['partial','partial barrel','is partial','full partial','full/partial','fill type']},
+  {k:'qa_flag',l:'QA issue flag',syn:['qa flag','qa issue','qa hold','flag','flagged']},
   {k:'status',l:'Status',syn:['status']},
   {k:'notes',l:'Notes',syn:['notes','note','comments']},
 ];
@@ -1003,8 +1012,8 @@ const impDate=v=>{
 };
 const impBool=(v,dflt)=>{
   const s=impNorm(v);if(!s)return dflt;
-  if(['yes','y','true','1','x','wet','leaky','leak'].includes(s))return true;
-  if(['no','n','false','0','dry'].includes(s))return false;
+  if(['yes','y','true','1','x','wet','leaky','leak','partial','p','flagged','flag'].includes(s))return true;
+  if(['no','n','false','0','dry','full','f'].includes(s))return false;
   return dflt;
 };
 const impStatus=(v,rec)=>{
@@ -1027,6 +1036,7 @@ function ImportPage({user,barrels,brands,types,dists,sections,threshold,onDone,s
   const [map,setMap]=useState({});
   const [create,setCreate]=useState(true);
   const [dup,setDup]=useState('skip');
+  const [bcMode,setBcMode]=useState('keep');
   const [busy,setBusy]=useState(false);
   const [result,setResult]=useState(null);
   const loadSheet=(book,name,hr)=>{
@@ -1050,18 +1060,20 @@ function ImportPage({user,barrels,brands,types,dists,sections,threshold,onDone,s
     brand:lookup(brands,x=>[x.name,x.code]),barrel_type:lookup(types,x=>[x.name]),
     distillery:lookup(dists,x=>[x.name,x.code]),section:lookup(sections,x=>[x.name]),
   };
-  const have={};barrels.forEach(b=>{have[(b.barcode||'').toUpperCase()]=b;});
+  const have={};barrels.forEach(b=>{have[bcKey(b.barcode)]=b;});
   const cell=(r,k)=>{const c=map[k];return(c===''||c==null)?'':r[c];};
   const txt=(r,k)=>{const v=cell(r,k);return v===''||v==null?'':String(v).trim();};
   // parse
   const recs=[];const seen=new Set();
-  const stats={blank:0,dupFile:0,badDates:0,badQa:0,existing:0};
+  const stats={blank:0,dupFile:0,badDates:0,badQa:0,existing:0,spaced:0};
   const unknown={brand:new Set(),barrel_type:new Set(),distillery:new Set(),section:new Set()};
   if(rows.length&&map.barcode!==''&&map.barcode!=null){
     rows.slice(hdrRow).forEach(r=>{
-      const barcode=txt(r,'barcode');
+      let barcode=txt(r,'barcode').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+      if(/[\s\-]/.test(barcode))stats.spaced++;
+      if(bcMode==='clean')barcode=barcode.replace(/[\s\-]+/g,'');
       if(!barcode){stats.blank++;return;}
-      const key=barcode.toUpperCase();
+      const key=bcKey(barcode);
       if(seen.has(key)){stats.dupFile++;return;}
       seen.add(key);
       const rec={barcode};
@@ -1072,6 +1084,8 @@ function ImportPage({user,barrels,brands,types,dists,sections,threshold,onDone,s
       if(q===''||q==null)rec.qa_rating=null;else{const n=Math.round(parseFloat(q));if(n>=1&&n<=9)rec.qa_rating=n;else{rec.qa_rating=null;stats.badQa++;}}
       rec.wet=impBool(cell(r,'wet'),true);
       rec.leaky=impBool(cell(r,'leaky'),false);
+      rec.is_partial=impBool(cell(r,'is_partial'),false);
+      rec.qa_flag=impBool(cell(r,'qa_flag'),false);
       rec.status=impStatus(cell(r,'status'),rec);
       if(have[key]){rec.existingId=have[key].id;stats.existing++;}
       recs.push(rec);
@@ -1102,7 +1116,7 @@ function ImportPage({user,barrels,brands,types,dists,sections,threshold,onDone,s
         return{barcode:rec.barcode,brand_id:pick('brand',rec.brand),barrel_type_id:pick('barrel_type',rec.barrel_type),distillery_id:pick('distillery',rec.distillery),section_id:pick('section',rec.section),
           tanker_code:rec.tanker_code||null,brew_id:rec.brew_id||null,po_number:rec.po_number||null,row_number:rec.row_number||null,stack:rec.stack||null,level:rec.level||null,
           distillery_date_filled:rec.distillery_date_filled,date_received:rec.date_received,date_filled:rec.date_filled,date_emptied:rec.date_emptied,
-          qa_rating:rec.qa_rating,wet:rec.wet,leaky:rec.leaky,status:rec.status,notes:rec.notes||null,pi_late_fill:lf.isLate,pi_late_fill_days:lf.days};
+          qa_rating:rec.qa_rating,wet:rec.wet,leaky:rec.leaky,is_partial:rec.is_partial,qa_flag:rec.qa_flag,status:rec.status,notes:rec.notes||null,pi_late_fill:lf.isLate,pi_late_fill_days:lf.days};
       };
       const adds=recs.filter(r=>!r.existingId);
       let added=0,updated=0;
@@ -1175,6 +1189,7 @@ function ImportPage({user,barrels,brands,types,dists,sections,threshold,onDone,s
             {['brand','barrel_type','distillery','section'].filter(k=>unknown[k].size>0).map(k=><div key={k}>New {({brand:'brands',barrel_type:'barrel types',distillery:'distilleries',section:'sections'})[k]}: <span style={{color:'#f0e6d3'}}>{[...unknown[k]].slice(0,12).join(', ')}{unknown[k].size>12?' …':''}</span></div>)}
             <label style={{display:'flex',alignItems:'center',gap:8,marginTop:8,cursor:'pointer'}}><input type="checkbox" checked={create} onChange={e=>setCreate(e.target.checked)} style={{accentColor:'#c4821f'}}/> Create these automatically (otherwise those fields are left blank)</label>
           </div>}
+          {stats.spaced>0&&<div style={{marginTop:12}}><label style={lS}>{stats.spaced} barcodes contain spaces or dashes (e.g. 67891 - BT)</label><select style={{...sS,width:'auto'}} value={bcMode} onChange={e=>setBcMode(e.target.value)}><option value="keep">Keep exactly as written in the file</option><option value="clean">Remove spaces and dashes (67891BT)</option></select><div style={{fontSize:11,color:'#4a3f35',marginTop:4}}>Either way, scanning and searching ignore spaces and dashes, so “67891 - BT” and “67891BT” find the same barrel.</div></div>}
           {stats.existing>0&&<div style={{marginTop:12}}><label style={lS}>Barcodes already in the system</label><select style={{...sS,width:'auto'}} value={dup} onChange={e=>setDup(e.target.value)}><option value="skip">Skip them</option><option value="update">Update them with values from the file</option></select></div>}
           {recs.length>0&&<div style={{marginTop:14,overflowX:'auto'}}><table style={{fontSize:12,color:'#a09080',borderCollapse:'collapse'}}><thead><tr>{['Barcode','Brand','Tanker','Brew ID','Filled','QA','Status'].map(h=><th key={h} style={{textAlign:'left',padding:'4px 12px 4px 0',color:'#6b5d4f',fontWeight:600}}>{h}</th>)}</tr></thead>
             <tbody>{recs.slice(0,5).map(r=><tr key={r.barcode}><td style={{padding:'3px 12px 3px 0',fontFamily:'monospace'}}>{r.barcode}</td><td style={{paddingRight:12}}>{r.brand||'—'}</td><td style={{paddingRight:12}}>{r.tanker_code||'—'}</td><td style={{paddingRight:12}}>{r.brew_id||'—'}</td><td style={{paddingRight:12}}>{r.date_filled||'—'}</td><td style={{paddingRight:12}}>{r.qa_rating||'N/A'}</td><td>{scBadge(r.status)[1]}</td></tr>)}</tbody></table></div>}
@@ -1236,7 +1251,7 @@ function App(){
   const [page,setPage]=useState('dashboard');
   const [toast,setToast]=useState(null);
   const [search,setSearch]=useState('');
-  const [filters,setFilters]=useState({section:'',type:'',status:'',leaky:false,late:false});
+  const [filters,setFilters]=useState({section:'',type:'',status:'',leaky:false,late:false,partial:false,qaflag:false});
   const [modalBarrel,setModalBarrel]=useState(null);
   const [isNew,setIsNew]=useState(false);
   const [sel,setSel]=useState(()=>new Set());
@@ -1285,8 +1300,8 @@ function App(){
   });
   const filtered=enriched.filter(b=>{
     const q=search.toLowerCase();
-    const m=!q||b.barcode?.toLowerCase().includes(q)||b.brands?.name?.toLowerCase().includes(q)||b.brew_id?.toLowerCase().includes(q)||b.po_number?.toLowerCase().includes(q)||b.tanker_code?.toLowerCase().includes(q)||b.distilleries?.name?.toLowerCase().includes(q)||[b.date_filled,b.date_received,b.distillery_date_filled].some(d=>d&&(d.includes(q)||fmt(d).toLowerCase().includes(q)));
-    return m&&(!filters.section||b.sections?.name===filters.section)&&(!filters.type||b.barrel_types?.name===filters.type)&&(!filters.status||b.status===filters.status)&&(!filters.leaky||b.leaky)&&(!filters.late||b._lateFill);
+    const m=!q||b.barcode?.toLowerCase().includes(q)||(bcKey(q)&&bcKey(b.barcode).includes(bcKey(q)))||b.brands?.name?.toLowerCase().includes(q)||b.brew_id?.toLowerCase().includes(q)||b.po_number?.toLowerCase().includes(q)||b.tanker_code?.toLowerCase().includes(q)||b.distilleries?.name?.toLowerCase().includes(q)||[b.date_filled,b.date_received,b.distillery_date_filled].some(d=>d&&(d.includes(q)||fmt(d).toLowerCase().includes(q)));
+    return m&&(!filters.section||b.sections?.name===filters.section)&&(!filters.type||b.barrel_types?.name===filters.type)&&(!filters.status||b.status===filters.status)&&(!filters.leaky||b.leaky)&&(!filters.late||b._lateFill)&&(!filters.partial||b.is_partial)&&(!filters.qaflag||b.qa_flag);
   });
 
   const total=enriched.length;
@@ -1295,14 +1310,16 @@ function App(){
   const dumps=enriched.filter(b=>b.status==='dump').length;
   const emptied=enriched.filter(b=>b.status==='emptied').length;
   const awaiting=enriched.filter(b=>b.status==='received').length;
+  const qaFlags=enriched.filter(b=>b.qa_flag).length;
+  const partials=enriched.filter(b=>b.is_partial).length;
   const lateFills=enriched.filter(b=>b._lateFill).length;
   const avgQa=total>0?(enriched.filter(b=>b.qa_rating).reduce((a,b)=>a+(b.qa_rating||0),0)/(enriched.filter(b=>b.qa_rating).length||1)).toFixed(1):'—';
 
   const saveDone=()=>{setModalBarrel(null);loadAll();showToast(isNew?'Barrel added':'Barrel updated');};
 
   const exportCSV=()=>{
-    const h=['Barcode','Brand','Brand Code','Tanker Code','Brew ID','PO Number','Section','Row','Stack','Level','Wet','Leaky','Type','Distillery','Distillery Fill Date','Date Received','Date Filled','Date Emptied','QA Rating','Status','PI Late Fill','Late Fill Days'];
-    const r=enriched.map(b=>[b.barcode,b.brands?.name,b.brands?.code,b.tanker_code,b.brew_id,b.po_number,b.sections?.name,b.row_number,b.stack,b.level,b.wet?'Yes':'No',b.leaky?'Yes':'No',b.barrel_types?.name,b.distilleries?.name,b.distillery_date_filled,b.date_received,b.date_filled,b.date_emptied||'',b.qa_rating,b.status,b._lateFill?'Yes':'No',b._lateDays]);
+    const h=['Barcode','Brand','Brand Code','Tanker Code','Brew ID','PO Number','Section','Row','Stack','Level','Wet','Leaky','Type','Distillery','Distillery Fill Date','Date Received','Date Filled','Date Emptied','QA Rating','Status','PI Late Fill','Late Fill Days','Partial','QA Issue'];
+    const r=enriched.map(b=>[b.barcode,b.brands?.name,b.brands?.code,b.tanker_code,b.brew_id,b.po_number,b.sections?.name,b.row_number,b.stack,b.level,b.wet?'Yes':'No',b.leaky?'Yes':'No',b.barrel_types?.name,b.distilleries?.name,b.distillery_date_filled,b.date_received,b.date_filled,b.date_emptied||'',b.qa_rating,b.status,b._lateFill?'Yes':'No',b._lateDays,b.is_partial?'Yes':'No',b.qa_flag?'Yes':'No']);
     const csv=[h,...r].map(x=>x.map(v=>v??'').join(',')).join('\n');
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='barrel_house_inventory.csv';a.click();
     showToast('CSV exported!');
@@ -1357,6 +1374,8 @@ function App(){
               <StatCard label="Total Barrels" value={total} accent="#c4821f" sub="All records"/>
               <StatCard label="Active" value={active} accent="#22c55e" sub={total>0?`${Math.round(active/total*100)}% of inventory`:''}/>
               <StatCard label="Awaiting Fill" value={awaiting} accent="#38bdf8" sub="Labeled, not yet filled"/>
+              <StatCard label="QA Issues" value={qaFlags} accent="#e879f9" sub="Manually flagged"/>
+              <StatCard label="Partial" value={partials} accent="#38bdf8" sub="Partial barrels"/>
               <StatCard label="Extracted" value={emptied} accent="#8b5cf6" sub="Emptied barrels"/>
               <StatCard label="Leaking" value={leakers} accent="#ef4444" sub="Needs attention"/>
               <StatCard label="For Dump" value={dumps} accent="#6b5d4f" sub="QA rated 1"/>
@@ -1380,13 +1399,13 @@ function App(){
             <div className="g2">
               <div className="card">
                 <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>🚨 Needs Attention</div>
-                {enriched.filter(b=>b.leaky||b.status==='dump'||b.status==='flagged').slice(0,8).map(b=>{const[sc,sl]=scBadge(b.status);return(
+                {enriched.filter(b=>b.leaky||b.qa_flag||b.status==='dump'||b.status==='flagged').slice(0,8).map(b=>{const[sc,sl]=scBadge(b.status);return(
                   <div key={b.id} onClick={()=>{setModalBarrel(b);setIsNew(false);}} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'9px 0',borderBottom:'1px solid rgba(255,255,255,.05)',cursor:'pointer'}}>
                     <div><div style={{fontSize:13,color:'#f0e6d3'}}>{b.brands?.name||'—'}</div><div style={{fontSize:11,color:'#6b5d4f'}}>{b.barcode} · {b.sections?.name||'—'}</div></div>
-                    <div style={{display:'flex',gap:4}}>{b.leaky&&<Badge label="LEAK" color="#ef4444"/>}{b.status==='dump'&&<Badge label="DUMP" color="#6b5d4f"/>}</div>
+                    <div style={{display:'flex',gap:4}}>{b.leaky&&<Badge label="LEAK" color="#ef4444"/>}{b.qa_flag&&<Badge label="QA ⚑" color="#e879f9"/>}{b.status==='dump'&&<Badge label="DUMP" color="#6b5d4f"/>}</div>
                   </div>
                 );})}
-                {enriched.filter(b=>b.leaky||b.status==='dump'||b.status==='flagged').length===0&&<div style={{fontSize:13,color:'#4a3f35'}}>No issues flagged</div>}
+                {enriched.filter(b=>b.leaky||b.qa_flag||b.status==='dump'||b.status==='flagged').length===0&&<div style={{fontSize:13,color:'#4a3f35'}}>No issues flagged</div>}
               </div>
               <div className="card">
                 <div style={{fontSize:12,color:'#8b7355',textTransform:'uppercase',letterSpacing:'.08em',marginBottom:14}}>⭐ Top Rated Barrels</div>
@@ -1419,6 +1438,8 @@ function App(){
               <select value={filters.status} onChange={e=>setFilters(f=>({...f,status:e.target.value}))} style={{...sS,width:'auto'}}><option value="">All Statuses</option><option value="received">Awaiting Fill</option><option value="active">Active</option><option value="flagged">Flagged</option><option value="dump">Dump</option><option value="emptied">Extracted</option></select>
               <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',color:'#a09080',fontSize:13}}><input type="checkbox" checked={filters.leaky} onChange={e=>setFilters(f=>({...f,leaky:e.target.checked}))} style={{accentColor:'#ef4444'}}/> Leakers</label>
               <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',color:'#f97316',fontSize:13}}><input type="checkbox" checked={filters.late} onChange={e=>setFilters(f=>({...f,late:e.target.checked}))} style={{accentColor:'#f97316'}}/> Late Fill PI</label>
+              <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',color:'#38bdf8',fontSize:13}}><input type="checkbox" checked={filters.partial} onChange={e=>setFilters(f=>({...f,partial:e.target.checked}))} style={{accentColor:'#38bdf8'}}/> Partial</label>
+              <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',color:'#e879f9',fontSize:13}}><input type="checkbox" checked={filters.qaflag} onChange={e=>setFilters(f=>({...f,qaflag:e.target.checked}))} style={{accentColor:'#e879f9'}}/> QA issue</label>
             </div>
             <div style={{background:'rgba(255,255,255,.02)',border:'1px solid rgba(255,255,255,.07)',borderRadius:12,overflowX:'auto'}}>
               <div style={{display:'grid',gridTemplateColumns:'28px 100px 1fr 90px 100px 110px 80px 80px 80px 60px 130px',minWidth:1130,gap:8,padding:'10px 18px',borderBottom:'1px solid rgba(255,255,255,.08)',background:'rgba(255,255,255,.03)'}}>
@@ -1443,6 +1464,8 @@ function App(){
                   <div style={{fontSize:11,color:b.date_filled?'#a09080':'#4a3f35'}}>{b.date_filled?fmt(b.date_filled):'—'}</div>
                   <div style={{display:'flex',gap:3,flexWrap:'wrap'}}>
                     {b.leaky&&<Badge label="LEAK" color="#ef4444"/>}
+                    {b.is_partial&&<Badge label="PARTIAL" color="#38bdf8"/>}
+                    {b.qa_flag&&<Badge label="QA ⚑" color="#e879f9"/>}
                     {!b.wet&&<Badge label="DRY" color="#8b7355"/>}
                     {b._lateFill&&<Badge label={`+${b._lateDays}d`} color="#f97316"/>}
                   </div>
